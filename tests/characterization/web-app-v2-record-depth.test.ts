@@ -406,7 +406,7 @@ describe("the v2 screens call what they now offer (#260)", () => {
     expect(blockEditor).toMatch(/\{onDocumentUpload \? \(\s*<Button/);
   });
 
-  it("renders Help Center screenshots in v2 through the shared article components", () => {
+  it("keeps screenshots a v1 fact: v2 renders its own articles with no image slots", () => {
     const articles = [
       "TimeTrackingDoc",
       "GettingStartedDoc",
@@ -418,8 +418,10 @@ describe("the v2 screens call what they now offer (#260)", () => {
       expect(read(`client/src/pages/help-center/articles/${article}.tsx`)).toContain("HelpScreenshot");
     }
     const helpPage = read("client/src/v2/V2Help.tsx");
-    expect(helpPage).toContain("HELP_ARTICLE_COMPONENTS");
-    expect(helpPage).toContain('surface="v2"');
+    expect(helpPage).not.toContain("HelpScreenshot");
+    expect(helpPage).not.toContain("HelpSurfaceProvider");
+    expect(helpPage).not.toContain("helpCenterPublicImageUpload");
+    expect(helpPage).not.toContain("HELP_ARTICLE_COMPONENTS");
     const screenshot = read("client/src/components/help-center/HelpScreenshot.tsx");
     expect(screenshot).toContain("/api/help-center/screenshot-map");
     expect(read("client/src/lib/helpCenterPublicImageUpload.ts")).toContain("/api/objects/upload-public");

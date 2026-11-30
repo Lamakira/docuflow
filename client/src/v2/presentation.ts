@@ -1,7 +1,7 @@
 import { BACK_OFFICE_HOME, backOfficeTabs, parseBackOfficePath } from "./backOffice";
 import { canManageAdministration } from "./administration";
 import { workspaceRoleInCopy } from "./workspace";
-import { capitalize } from "./text";
+import { findHelpArticle } from "./helpArticles";
 
 export type AuthenticatedPresentation = {
   chrome: "v1" | "v2";
@@ -835,7 +835,7 @@ function fullBreadcrumbFor(
       return [
         { label: workspace, href: "/" },
         { label: "Help Center", href: "/help" },
-        { label: capitalize(match.slug.replace(/-/g, " ")) },
+        { label: findHelpArticle(match.slug)?.title ?? "Topic not found" },
       ];
     }
     return [

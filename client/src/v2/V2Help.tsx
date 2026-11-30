@@ -1,24 +1,25 @@
-import { useState } from "react";
-import { Link, useLocation } from "wouter";
-import { HELP_HUB_ITEMS } from "../content/help-center/helpCenterConfig";
-import { HelpSurfaceProvider } from "../components/help-center/helpSurface";
-import { HELP_ARTICLE_COMPONENTS } from "../pages/help-center/articleRegistry";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useSearch } from "wouter";
 import { useMutation } from "@tanstack/react-query";
+import { Search } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
+import { useAuth } from "@/hooks/useAuth";
 import {
   CONTACT_SUPPORT_COPY,
   SUPPORT_REQUESTS_PATH,
   composeHelp,
+  contactSupportDescription,
   supportRequestCategories,
+  supportRequestProblems,
   validateSupportRequest,
 } from "./help";
+import { findHelpArticle } from "./helpArticles";
+import type { HelpBlock } from "./helpArticles";
 import { notify } from "./notify";
-import { V2FilterSelect } from "./V2Select";
 import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { motionForSurface } from "./motion";
 import { matchV2Route } from "./presentation";
-import { useV2Chrome } from "./V2Shell";
-import { canManageAdministration } from "./administration";
 import { Button } from "@/components/ui/button";
 import { V2EmptyState, V2RecordEmpty } from "./V2EmptyState";
 import { filteredEmptyModel } from "./emptyState";
@@ -27,13 +28,24 @@ import { V2PageHead } from "./V2PageHead";
 const ARTICLE_MOTION = motionForSurface("help-article").enterExit;
 
 export function V2HelpPage() {
-  const [location] = useLocation();
-  const { layout, memberships } = useV2Chrome();
-  const current = memberships?.memberships.find((row) => row.workspaceId === memberships.activeWorkspaceId);
-  const [query, setQuery] = useState("");
+  const [location, setLocation] = useLocation();
+  const search = useSearch();
   const match = matchV2Route(location);
+  const query = new URLSearchParams(search).get("q") ?? "";
   const path = match.kind === "help" && match.slug ? `/help/${match.slug}` : "/help";
   const page = composeHelp({ path, query });
+
+  // An address that names a section opens the article at it.
+  const slug = page.kind === "article" ? page.slug : null;
+  useEffect(() => {
+    if (!slug) return;
+    const id = decodeURIComponent(window.location.hash.slice(1));
+    if (id) document.getElementById(id)?.scrollIntoView();
+  }, [slug]);
+
+  function setQuery(next: string) {
+    setLocation(next ? `/help?q=${encodeURIComponent(next)}` : "/help", { replace: true });
+  }
 
   if (page.kind === "missing") {
     return (
@@ -53,66 +65,72 @@ export function V2HelpPage() {
   }
 
   if (page.kind === "article") {
-    const Article = HELP_ARTICLE_COMPONENTS[page.slug];
     return (
       <div className="df-page" data-testid="v2-help">
-        <V2PageHead
-          above={
-            <Link href={page.backHref} className="df-ghost-link">
-              Help Center
-            </Link>
-          }
-          title={page.title}
-          subhead={page.subtitle}
-        />
+        <V2PageHead title={page.title} subhead={page.subtitle} />
 
-        {page.toc.length > 0 ? (
-          <nav className="df-card df-help-toc" aria-label="On this page">
-            <div className="df-card-head">
-              <h2 className="df-card-title">On this page</h2>
-            </div>
-            <ul className="df-help-toc-list">
-              {page.toc.map((item) => (
-                <li key={item.id}>
-                  <a href={`#${item.id}`}>{item.label}</a>
-                </li>
+        <div className="df-help-doc">
+          <div className="df-help-doc-grid">
+            {page.toc.length > 0 ? (
+              <nav className="df-help-toc" aria-label="On this page">
+                <h2 className="df-help-toc-title">On this page</h2>
+                <ul className="df-help-toc-list">
+                  {page.toc.map((item) => (
+                    <li key={item.id}>
+                      <a href={`#${item.id}`}>{item.label}</a>
+                    </li>
+                  ))}
+                </ul>
+              </nav>
+            ) : null}
+
+            <article
+              key={page.slug}
+              className="df-card df-help-article df-doc-article"
+              data-motion={ARTICLE_MOTION}
+              data-testid="v2-help-article"
+            >
+              {page.sections.map((section) => (
+                <section key={section.id} id={section.id} className="df-doc-section">
+                  <h2 className="df-doc-section-title">{section.title}</h2>
+                  <div className="df-doc-section-body">
+                    {section.blocks.map((block, index) => (
+                      <HelpBlockView key={index} block={block} />
+                    ))}
+                  </div>
+                </section>
               ))}
-            </ul>
-          </nav>
-        ) : null}
-
-        <article
-          key={page.slug}
-          className="df-card df-help-article"
-          data-motion={ARTICLE_MOTION}
-          data-testid="v2-help-article"
-        >
-          {/* The body renders on v2 tokens, not the discarded v1 system (ADR-0003). */}
-          <HelpSurfaceProvider surface="v2" canManageScreenshots={canManageAdministration(current?.workspaceRole ?? "")}>
-            <Article />
-          </HelpSurfaceProvider>
-        </article>
+            </article>
+          </div>
+        </div>
       </div>
     );
   }
 
+  const count = `${page.topics.length} ${page.topics.length === 1 ? "topic" : "topics"}`;
   return (
     <div className="df-page" data-testid="v2-help">
       <V2PageHead
         title="Help Center"
-        subhead="Articles for DocuFlow: time, projects, the desktop agent, and administration."
+        subhead="Guides to time tracking, projects, the desktop app and administration."
+        actions={
+          <label className="df-filter-input">
+            <Search width={14} height={14} strokeWidth={1.4} style={{ color: "var(--df-archive-slate)" }} aria-hidden />
+            <input
+              type="search"
+              className="df-help-search"
+              value={query}
+              placeholder="Search the Help Center"
+              aria-label="Search the Help Center"
+              autoComplete="off"
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+        }
       />
-
-      <label className="df-daily-field">
-        Search topics
-        <input
-          type="search"
-          className="df-help-search"
-          value={query}
-          aria-label="Search Help Center topics"
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </label>
+      <p className="df-sr-only" aria-live="polite" data-testid="v2-help-count">
+        {count}
+      </p>
 
       {page.topics.length === 0 ? (
         <V2RecordEmpty
@@ -121,30 +139,31 @@ export function V2HelpPage() {
           onClear={() => setQuery("")}
         />
       ) : (
-      <section className="df-help-topics" data-testid="v2-help-hub">
+        <section className="df-help-topics" data-testid="v2-help-hub">
           {page.topics.map((topic) => {
-            const icon = HELP_HUB_ITEMS.find((item) => item.slug === topic.slug);
-            const Icon = icon?.icon;
+            const Icon = findHelpArticle(topic.slug)?.icon;
             return (
-              <Link
-                key={topic.slug}
-                href={topic.href}
-                className="df-card df-help-topic"
-                data-testid={`v2-help-topic-${topic.slug}`}
-              >
-                <span className={layout.stackedRegister ? "df-project-mobile" : "df-help-topic-inner"}>
+              <div key={topic.slug} className="df-card df-help-topic" data-testid={`v2-help-topic-${topic.slug}`}>
+                <Link href={topic.href} className="df-help-topic-inner">
                   {Icon ? <Icon className="df-help-topic-icon" aria-hidden /> : null}
                   <span style={{ minWidth: 0 }}>
-                    <div className="df-row-title">{topic.title}</div>
-                    <div className="df-note df-flush">
-                      {topic.subtitle}
-                    </div>
+                    <span className="df-row-title">{topic.title}</span>
+                    <span className="df-note df-flush">{topic.subtitle}</span>
                   </span>
-                </span>
-              </Link>
+                </Link>
+                {topic.matches.length > 0 ? (
+                  <ul className="df-help-topic-matches" aria-label={`Sections of ${topic.title} that match`}>
+                    {topic.matches.map((hit) => (
+                      <li key={hit.id}>
+                        <Link href={hit.href}>{hit.title}</Link>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
             );
           })}
-      </section>
+        </section>
       )}
 
       <ContactSupport />
@@ -152,17 +171,35 @@ export function V2HelpPage() {
   );
 }
 
+function HelpBlockView({ block }: { block: HelpBlock }) {
+  if (block.kind === "p") return <p className="df-doc-p">{block.text}</p>;
+  if (block.kind === "note") return <div className="df-doc-callout df-doc-callout-note">{block.text}</div>;
+  const items = block.items.map((item, index) => (
+    <li key={index} className="df-doc-item">
+      {item}
+    </li>
+  ));
+  return block.kind === "list" ? <ul className="df-doc-list">{items}</ul> : <ol className="df-doc-ordered-list">{items}</ol>;
+}
+
 /** A Support Request reaches Platform Staff with the Workspace and the account, never Workspace content. */
 function ContactSupport() {
-  const [category, setCategory] = useState<string>("billing");
+  const { user } = useAuth();
+  const [category, setCategory] = useState("");
   const [message, setMessage] = useState("");
+  const [submitted, setSubmitted] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const request = validateSupportRequest({ category, message });
+  const firstCategory = useRef<HTMLButtonElement>(null);
+  const messageField = useRef<HTMLTextAreaElement>(null);
+  // Problems show once Send has been pressed, and go as each field is fixed.
+  const problems = submitted ? supportRequestProblems({ category, message }) : {};
 
   const send = useMutation({
     mutationFn: (body: { category: string; message: string }) => apiRequest("POST", SUPPORT_REQUESTS_PATH, body),
     onSuccess: () => {
       setMessage("");
+      setCategory("");
+      setSubmitted(false);
       setRefusal(null);
       notify.success(CONTACT_SUPPORT_COPY.sent);
     },
@@ -174,51 +211,85 @@ function ContactSupport() {
       <div className="df-card-head">
         <div className="df-card-head-text">
           <h2 className="df-card-title">{CONTACT_SUPPORT_COPY.title}</h2>
-          <p className="df-card-sub">{CONTACT_SUPPORT_COPY.description}</p>
+          <p className="df-card-sub">{contactSupportDescription(user?.email)}</p>
         </div>
       </div>
       <form
         className="df-daily-form"
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          if (request.ok) send.mutate(request.body);
+          setSubmitted(true);
+          const request = validateSupportRequest({ category, message });
+          if (request.ok) {
+            send.mutate(request.body);
+            return;
+          }
+          const found = supportRequestProblems({ category, message });
+          if (found.category) firstCategory.current?.focus();
+          else messageField.current?.focus();
         }}
       >
         <div className="df-daily-field">
-          Category
-          <V2FilterSelect
-            label=""
-            ariaLabel="Support category"
+          <span id="v2-help-support-category-label">Category</span>
+          <ToggleGroup
+            type="single"
+            className="df-segment df-help-categories"
+            aria-labelledby="v2-help-support-category-label"
+            aria-invalid={problems.category ? true : undefined}
+            aria-describedby={problems.category ? "v2-help-support-category-error" : undefined}
             value={category}
-            onChange={setCategory}
-            options={supportRequestCategories}
-            testId="v2-help-support-category"
-          />
+            onValueChange={setCategory}
+            data-testid="v2-help-support-category"
+          >
+            {supportRequestCategories.map((option, index) => (
+              <ToggleGroupItem
+                key={option.value}
+                ref={index === 0 ? firstCategory : undefined}
+                value={option.value}
+                className="df-segment-item"
+              >
+                {option.label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          {problems.category ? (
+            <p id="v2-help-support-category-error" className="df-refusal df-flush">
+              {problems.category}
+            </p>
+          ) : null}
         </div>
-        <label className="df-daily-field">
-          Message
+        <div className="df-daily-field">
+          <label htmlFor="v2-help-support-message">Message</label>
           <Textarea
+            id="v2-help-support-message"
+            ref={messageField}
             value={message}
             rows={5}
-            aria-label="Support message"
+            aria-invalid={problems.message ? true : undefined}
+            aria-describedby={problems.message ? "v2-help-support-message-error" : undefined}
             placeholder="Tell us what you need help with"
             onChange={(event) => setMessage(event.target.value)}
           />
-        </label>
+          {problems.message ? (
+            <p id="v2-help-support-message-error" className="df-refusal df-flush">
+              {problems.message}
+            </p>
+          ) : null}
+        </div>
         {refusal ? <p className="df-refusal">{refusal}</p> : null}
         <div className="df-form-actions">
           <Button
             variant="default"
             type="submit"
             className="df-btn"
-            disabled={!request.ok || send.isPending}
+            disabled={send.isPending}
             data-testid="v2-help-support-send"
           >
-            {send.isPending ? "Sending…" : "Send Support Request"}
+            {send.isPending ? "Sending…" : "Send request"}
           </Button>
         </div>
       </form>
     </section>
   );
 }
-

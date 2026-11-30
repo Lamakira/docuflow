@@ -4,19 +4,21 @@
  * Do not animate: Help search keystrokes, article TOC highlight chasing scroll.
  */
 
-import { HELP_ARTICLE_TOC } from "../content/help-center/helpArticleToc";
-import {
-  getHelpHubItem,
-  HELP_HUB_ITEMS,
-  isHelpSlug,
-  type HelpSlug,
-} from "../content/help-center/helpCenterConfig";
+import { findHelpArticle, HELP_ARTICLES, type HelpArticle, type HelpSection } from "./helpArticles";
+
+export type HelpSectionMatch = {
+  id: string;
+  title: string;
+  href: string;
+};
 
 export type HelpTopic = {
-  slug: HelpSlug;
+  slug: string;
   title: string;
   subtitle: string;
   href: string;
+  /** Sections that hold every word of the search; empty when the title or the summary matched alone. */
+  matches: HelpSectionMatch[];
 };
 
 export type HelpTocItem = {
@@ -31,10 +33,11 @@ export type HelpHubModel = {
 
 export type HelpArticleModel = {
   kind: "article";
-  slug: HelpSlug;
+  slug: string;
   title: string;
   subtitle: string;
   toc: HelpTocItem[];
+  sections: HelpSection[];
   backHref: "/help";
 };
 
@@ -50,7 +53,7 @@ export function helpHubPath(): string {
   return "/help";
 }
 
-export function helpArticleHref(slug: HelpSlug): string {
+export function helpArticleHref(slug: string): string {
   return `/help/${slug}`;
 }
 
@@ -60,45 +63,71 @@ function slugFromPath(path: string): string | undefined {
   return parts[1];
 }
 
-function topicFromHub(slug: HelpSlug): HelpTopic {
-  const item = getHelpHubItem(slug)!;
+function blockText(block: HelpSection["blocks"][number]): string {
+  return block.kind === "list" || block.kind === "steps" ? block.items.join(" ") : block.text;
+}
+
+function sectionText(section: HelpSection): string {
+  return [section.title, ...section.blocks.map(blockText)].join(" ").toLowerCase();
+}
+
+function articleText(article: HelpArticle): string {
+  return [article.title, article.summary, ...article.sections.map(sectionText)].join(" ").toLowerCase();
+}
+
+function topicFor(article: HelpArticle, terms: string[]): HelpTopic | null {
+  if (terms.length > 0) {
+    const text = articleText(article);
+    if (!terms.every((term) => text.includes(term))) return null;
+  }
+  const matches =
+    terms.length === 0
+      ? []
+      : article.sections
+          .filter((section) => {
+            const text = sectionText(section);
+            return terms.every((term) => text.includes(term));
+          })
+          .map((section) => ({
+            id: section.id,
+            title: section.title,
+            href: `${helpArticleHref(article.slug)}#${section.id}`,
+          }));
   return {
-    slug: item.slug,
-    title: item.title,
-    subtitle: item.subtitle,
-    href: helpArticleHref(item.slug),
+    slug: article.slug,
+    title: article.title,
+    subtitle: article.summary,
+    href: helpArticleHref(article.slug),
+    matches,
   };
 }
 
 export function composeHelp(input: { path: string; query: string }): HelpModel {
   const slug = slugFromPath(input.path);
   if (slug) {
-    if (!isHelpSlug(slug)) {
+    const article = findHelpArticle(slug);
+    if (!article) {
       return {
         kind: "missing",
-        emptyCopy: "This Help Center topic was not found.",
+        emptyCopy: "This topic is not in the Help Center",
         backHref: "/help",
       };
     }
-    const meta = getHelpHubItem(slug);
     return {
       kind: "article",
-      slug,
-      title: meta?.title ?? "Help",
-      subtitle: meta?.subtitle ?? "",
-      toc: HELP_ARTICLE_TOC[slug] ?? [],
+      slug: article.slug,
+      title: article.title,
+      subtitle: article.summary,
+      toc: article.sections.map((section) => ({ id: section.id, label: section.title })),
+      sections: article.sections,
       backHref: "/help",
     };
   }
 
-  const query = input.query.trim().toLowerCase();
-  const topics = HELP_HUB_ITEMS
-    .filter((item) => {
-      if (!query) return true;
-      return item.title.toLowerCase().includes(query) || item.subtitle.toLowerCase().includes(query);
-    })
-    .map((item) => topicFromHub(item.slug));
-
+  const terms = input.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const topics = HELP_ARTICLES.map((article) => topicFor(article, terms)).filter(
+    (topic): topic is HelpTopic => topic !== null,
+  );
   return { kind: "hub", topics };
 }
 
@@ -117,9 +146,31 @@ export const supportRequestCategories: Array<{ value: "billing" | "bug" | "accou
 export const CONTACT_SUPPORT_COPY = {
   title: "Contact support",
   description:
-    "Platform Staff answer by email. Your request carries your Workspace and your account, never anything inside the Workspace.",
-  sent: "Support Request sent. Platform Staff answer by email.",
+    "The DocuFlow team replies by email. Your request carries your Workspace and your account, never anything inside the Workspace.",
+  sent: "Request sent. The DocuFlow team replies by email.",
 } as const;
+
+/** The card's line, naming the address the reply goes to when the account has one. */
+export function contactSupportDescription(email: string | null | undefined): string {
+  const address = email?.trim();
+  return CONTACT_SUPPORT_COPY.description.replace("replies by email", address ? `replies by email to ${address}` : "replies by email");
+}
+
+export type SupportFieldErrors = { category?: string; message?: string };
+
+/** Every problem at once, each next to its field. */
+export function supportRequestProblems(input: { category: string; message: string }): SupportFieldErrors {
+  const problems: SupportFieldErrors = {};
+  if (!supportRequestCategories.some((category) => category.value === input.category)) {
+    problems.category = "Choose a category.";
+  }
+  const message = input.message.trim();
+  if (!message) problems.message = "Describe what you need help with.";
+  else if (message.length > SUPPORT_REQUEST_MAX) {
+    problems.message = `Keep your message under ${SUPPORT_REQUEST_MAX} characters.`;
+  }
+  return problems;
+}
 
 export function validateSupportRequest(input: {
   category: string;

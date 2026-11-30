@@ -12,6 +12,7 @@ import {
   revokeMachinePath,
   type DevicesInput,
 } from "../../client/src/v2/devices";
+import { HELP_ARTICLES } from "../../client/src/v2/helpArticles";
 import {
   composeHelp,
   helpArticleHref,
@@ -250,7 +251,7 @@ describe("Devices from existing agent routes (#194)", () => {
   });
 });
 
-describe("Help Center from existing articles (#194)", () => {
+describe("Help Center from the v2 articles (#194, F119)", () => {
   it("lists Help Center topics on the hub and filters without inventing articles", () => {
     const hub = composeHelp({ path: "/help", query: "" });
     expect(hub.kind).toBe("hub");
@@ -258,18 +259,19 @@ describe("Help Center from existing articles (#194)", () => {
     expect(hub.topics.map((topic) => topic.slug)).toEqual([
       "getting-started",
       "time-tracking",
-      "crm-projects-tasks",
+      "projects-and-tasks",
       "desktop-app",
-      "devices-entries-screencasts",
+      "activity",
       "administration",
-      "faq-troubleshooting",
-      "release-notes",
+      "faq",
     ]);
+    const first = HELP_ARTICLES[0];
     expect(hub.topics[0]).toEqual({
       slug: "getting-started",
-      title: "Getting Started",
-      subtitle: "Account, sign-in, navigation, and main areas of DocuFlow.",
+      title: first.title,
+      subtitle: first.summary,
       href: "/help/getting-started",
+      matches: [],
     });
     expect(helpArticleHref("desktop-app")).toBe("/help/desktop-app");
     expect(helpHubPath()).toBe("/help");
@@ -277,7 +279,7 @@ describe("Help Center from existing articles (#194)", () => {
     const filtered = composeHelp({ path: "/help", query: "desktop app" });
     expect(filtered.kind).toBe("hub");
     if (filtered.kind !== "hub") return;
-    expect(filtered.topics.map((topic) => topic.slug)).toEqual(["desktop-app"]);
+    expect(filtered.topics.map((topic) => topic.slug)).toContain("desktop-app");
     expect(JSON.stringify(filtered)).not.toContain("Keystone");
   });
 
@@ -288,17 +290,25 @@ describe("Help Center from existing articles (#194)", () => {
     expect(article.kind).toBe("article");
     if (article.kind !== "article") return;
     expect(article.slug).toBe("getting-started");
-    expect(article.title).toBe("Getting Started");
-    expect(article.toc.map((item) => item.id)).toContain("section-sign-in");
+    expect(article.title).toBe(HELP_ARTICLES[0].title);
+    expect(article.subtitle).toBe(HELP_ARTICLES[0].summary);
+    expect(article.toc.map((item) => item.id)).toEqual(HELP_ARTICLES[0].sections.map((section) => section.id));
+    expect(article.sections).toEqual(HELP_ARTICLES[0].sections);
     expect(article.backHref).toBe("/help");
 
-    const missing = composeHelp({ path: "/help/not-a-topic", query: "" });
-    expect(missing.kind).toBe("missing");
-    if (missing.kind !== "missing") return;
-    expect(missing.emptyCopy.toLowerCase()).toContain("help");
-    expect(missing.backHref).toBe("/help");
-    expect(helpPageSource).toContain("HELP_ARTICLE_COMPONENTS");
-    expect(helpPageSource).toContain("df-project-mobile");
+    const aliased = composeHelp({ path: "/help/crm-projects-tasks", query: "" });
+    expect(aliased.kind).toBe("article");
+    if (aliased.kind === "article") expect(aliased.slug).toBe("projects-and-tasks");
+
+    for (const unknown of ["not-a-topic", "release-notes"]) {
+      const missing = composeHelp({ path: `/help/${unknown}`, query: "" });
+      expect(missing.kind).toBe("missing");
+      if (missing.kind !== "missing") return;
+      expect(missing.emptyCopy).toBe("This topic is not in the Help Center");
+      expect(missing.backHref).toBe("/help");
+    }
+    expect(helpPageSource).toContain("df-doc-section");
+    expect(helpPageSource).not.toContain("HELP_ARTICLE_COMPONENTS");
   });
 });
 
