@@ -202,6 +202,21 @@ describe("account deletion states its precondition (#217, Flow 10)", () => {
     expect(page.precondition.rows[0].choice).toBe("transfer");
     expect(page.precondition.rows[1].choice).toBe("delete");
     expect(page.precondition.copy).toMatch(/transferred or deleted/i);
+    // Nothing is offered while Workspaces block it; the page shows one line instead.
+    expect(page.actionLabel).toBeNull();
+  });
+
+  it("says the sign-in goes with the account", () => {
+    expect(composeAccountDeletion({ state: state(), confirmation: "" }).grace.copy).toMatch(
+      /your sign-in goes too: email, password and connected accounts/,
+    );
+    const scheduled = composeAccountDeletion({
+      state: state({ scheduled: { requestedAt: "2026-09-16T09:00:00.000Z", completesAt: "2026-10-16T09:00:00.000Z" } }),
+      confirmation: "",
+    });
+    expect(scheduled.grace.copy).toBe(
+      "Deletion completes on 16 October 2026, with your sign-in. You can cancel any time until then.",
+    );
   });
 
   it("says plainly what survives and why, and never offers to purge what is not theirs", () => {

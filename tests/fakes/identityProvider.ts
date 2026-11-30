@@ -39,6 +39,9 @@ function identityOf(stored: Stored): ProviderIdentity {
 export class FakeIdentityProvider implements IdentityProvider {
   readonly imports: PasswordImportRequest[] = [];
   readonly invites: PasswordSetInviteRequest[] = [];
+  readonly deletedSubjects: string[] = [];
+  /** Test switch: makes `deleteIdentity` fail the way an unreachable provider does. */
+  failDeletes = false;
   private readonly byEmail = new Map<string, Stored>();
   private readonly sessions = new Map<string, IdentitySession>();
   private readonly pendingInvites = new Map<string, PasswordSetInvite>();
@@ -136,6 +139,14 @@ export class FakeIdentityProvider implements IdentityProvider {
       (identity) => identity.providerSubjectId === providerSubjectId
     );
     return stored ? identityOf(stored) : undefined;
+  }
+
+  async deleteIdentity(providerSubjectId: string): Promise<void> {
+    if (this.failDeletes) throw new IdentityProviderError("Identity deletion failed");
+    this.deletedSubjects.push(providerSubjectId);
+    for (const [email, stored] of this.byEmail) {
+      if (stored.providerSubjectId === providerSubjectId) this.byEmail.delete(email);
+    }
   }
 
   /**

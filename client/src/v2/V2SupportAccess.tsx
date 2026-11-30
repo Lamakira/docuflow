@@ -241,7 +241,7 @@ export function WorkspaceSecondFactor() {
       {pending ? <TaskSetupMFA redirectUrlComplete={SESSION_TASK_COMPLETE_PATH} /> : null}
       <div className="df-form-actions">
         <Button asChild variant="outline" className="df-btn">
-          <Link href="/account" data-testid="v2-workspace-second-factor-account">Set up in your account</Link>
+          <Link href="/account#/security" data-testid="v2-workspace-second-factor-account">Set up in your account</Link>
         </Button>
         <Button
           type="button"

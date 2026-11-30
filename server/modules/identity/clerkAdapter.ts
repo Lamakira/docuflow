@@ -275,6 +275,20 @@ export class ClerkIdentityProvider implements IdentityProvider {
     return toIdentity(user);
   }
 
+  /**
+   * A 404 means the identity is already gone, which is what erasure wants, so a
+   * retry after a half-finished run resolves. The provider's message is not
+   * passed on: it can echo the subject, and erasure logs must carry no personal data.
+   */
+  async deleteIdentity(providerSubjectId: string): Promise<void> {
+    try {
+      await this.clerk.users.deleteUser(providerSubjectId);
+    } catch (error) {
+      if ((error as { status?: number }).status === 404) return;
+      throw new IdentityProviderError("Clerk identity deletion failed");
+    }
+  }
+
   private async findByEmail(email: string): Promise<ClerkUser | null> {
     const list = await this.clerk.users.getUserList({ emailAddress: [email] });
     return list.data[0] ?? null;

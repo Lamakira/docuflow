@@ -20,6 +20,7 @@ import {
   workspaces,
 } from "@shared/schema";
 import { db } from "../../db";
+import type { IdentityProvider } from "../identity/identityProvider";
 import { forWorkspaces, runWithWorkspaceContext, stampWorkspace } from "../../workspaceContext";
 import { membershipsForUser } from "../../workspaceLocators";
 
@@ -241,11 +242,20 @@ export function pseudonymEmail(userId: string): string {
 }
 
 /**
+ * Required, not defaulted: a caller that forgot the provider would erase the
+ * DocuFlow row and leave the sign-in account alive at Clerk.
+ */
+export type AccountErasureDeps = { identity: Pick<IdentityProvider, "deleteIdentity"> };
+
+/**
  * Complete every grace window that has run out. Idempotent by design: it only
  * ever reads `pending` rows and marks them `completed`, so a second pass over
  * the same instant does nothing. Scheduled from the Worker.
  */
-export async function completeDueAccountDeletions(now: Date = new Date()): Promise<number> {
+export async function completeDueAccountDeletions(
+  now: Date,
+  deps: AccountErasureDeps,
+): Promise<number> {
   const due = await db
     .select()
     .from(accountDeletions)
@@ -258,6 +268,27 @@ export async function completeDueAccountDeletions(now: Date = new Date()): Promi
     // archive an Owner Membership and leave the Workspace without one. The
     // request stays pending — the surface says so — until they clear it again.
     if ((await ownedWorkspaces(request.userId)).length > 0) continue;
+    // The sign-in account is controller-side data too (ADR-0015). It goes first,
+    // before any DocuFlow write, so a provider failure leaves everything as it was
+    // and the next tick retries; a 404 then counts as already gone. Only this call
+    // is caught: a database failure below still surfaces as one.
+    const [account] = await db
+      .select({ subject: users.identityProviderSubjectId })
+      .from(users)
+      .where(eq(users.id, request.userId))
+      .limit(1);
+    if (account?.subject) {
+      try {
+        await deps.identity.deleteIdentity(account.subject);
+      } catch (error) {
+        // Only the request id is logged: no address, no name.
+        console.error(
+          `Account erasure deferred for deletion request ${request.id}: sign-in account not deleted`,
+          error instanceof Error ? error.name : "unknown error",
+        );
+        continue;
+      }
+    }
     await eraseAccount(request.userId, request.id, now);
     completed += 1;
   }
