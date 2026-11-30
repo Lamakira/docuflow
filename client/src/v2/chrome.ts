@@ -107,6 +107,17 @@ export function selectCommandPanel(current: CommandPanel, next: V2CommandPanel):
   return current === next ? null : next;
 }
 
+/** The bell's accessible name: the count is inside the button, so `aria-label` must say it (F139). */
+export function notificationsButtonLabel(count: number): string {
+  return count > 0 ? `Notifications, ${count} unread` : "Notifications";
+}
+
+/** The count drawn on the bell: nothing at zero, `99+` above 99. */
+export function unreadBadgeText(count: number): string | null {
+  if (count <= 0) return null;
+  return count > 99 ? "99+" : String(count);
+}
+
 export type ChromeNotification = {
   id: string;
   type: string;

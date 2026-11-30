@@ -2843,3 +2843,115 @@ every customer the addresses of all DocuFlow staff.
   cards use; the kicker goes with F135; the second-factor link opens Security.
 
 - **Fixed:** 2026-11-30. The provider card is as tall as its content (388 px, seen); the copy keeps a 68ch reading width; `Set up in your account` opens `/account#/security` (the Security tab, seen); the profile sync invalidates the app's reads only when the synced name, email or photo differ from the cached User (seen: on a visit every read goes out once). Seen at 375 and 320 px and in dark mode; no console error after a reload. The sync request itself goes out twice on a visit, not compared with main.
+
+
+## F137 - The unread count never moves
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the notifications review (seen)
+
+- A notification added for the signed-in User did not reach the bell: after 10 s, with the
+  panel open and showing the new notification, the server counted 6 unread and the badge
+  still read 5. It changes only on a reload, or after the User marks something read.
+- Cause: the app's default keeps a query forever (`staleTime: Infinity`, no refetch on
+  focus or interval), and `/api/notifications/unread-count` sets nothing of its own. The
+  inbox list (`/api/notifications`) is cached the same way, so a panel reopened within
+  minutes shows the old list (from code).
+
+- **Proposal:** the count refreshes on an interval, when the tab comes back, and when the
+  panel opens; the list refreshes each time the panel opens.
+
+- **Fixed:** 2026-12-01. The count refreshes every minute, when the tab comes back, and when the panel opens; the list refreshes each time the panel opens. Seen: 31 notifications added in the dev database reached the bell (`36`) the moment the panel opened, without a reload. The one-minute refresh itself was not waited out.
+
+
+## F138 - The panel pushes the page aside
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the notifications review (seen)
+
+- On desktop the Notifications (and Ask DocuFlow) panel is a column next to `<main>`: opening
+  it shrinks the page from 1440 to 1060 px and every block reflows, with no motion.
+- Keyboard: focus stays on the bell when the panel opens, and Tab goes on into the page
+  (`Pair a device`); the panel is last in the tab order. Closing with its ✕ drops focus on
+  `<body>` (seen).
+- The ✕ is 22 × 22 px, under the 24 px target minimum.
+
+- **Proposal (owner's choice, 2026-12-01: "Panneau par-dessus"):** the panel opens over the
+  page from the right edge, as the shadcn Sheet the phone already uses: focus moves into it,
+  Escape and ✕ close it, focus goes back to the bell, the page does not reflow.
+
+- **Fixed:** 2026-12-01. Desktop opens the panel as the shadcn Sheet from the right (380 px, over a scrim, 180 ms in, 140 ms out, fade only under reduced motion). Seen: the page keeps its 1440 px; focus moves to the panel itself (not to its first control, which while the list loads was an `Email on` toggle), Tab reaches the first notification, Escape and ✕ close it and focus is back on the bell. The ✕ is 32 × 32 px. Ask DocuFlow opens the same way. The phone sheet was not re-checked at phone width (the window would not narrow); its code path only gained the shared close size and the shorter motion.
+
+
+## F139 - The bell does not say what it holds
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the notifications review (seen)
+
+- The button's accessible name is `Notifications`; the count inside it is not read, because
+  `aria-label` replaces the content. It does not expose whether the panel is open
+  (`aria-expanded`).
+
+- **Proposal:** `Notifications, 5 unread` (or `Notifications` at zero), and `aria-expanded`
+  on the bell.
+
+- **Fixed:** 2026-12-01. The bell reads `Notifications, 36 unread` (`Notifications` at zero) and carries `aria-expanded` and `aria-haspopup="dialog"`; so does Ask DocuFlow. Seen in the accessibility tree; not heard with a screen reader.
+
+
+## F140 - The count is an oval, written twice
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the notifications review (seen)
+
+- `.df-badge` is `border-radius: 50%` on an 18 × 16 px box: one digit is an egg, `36` an
+  oval (the owner's screenshot), `99+` wider still.
+- The bell and its count are written by hand twice, in `V2CommandBar` and `V2AppBar`.
+
+- **Proposal:** one shared bell component with a pill-shaped count (fully rounded, at least
+  as wide as it is tall), used by both bars, and a test that refuses a hand-written one.
+
+- **Fixed:** 2026-12-01. One `V2NotificationsButton` serves both bars; its count is a pill (`36` measures 24 × 18 px, radius 999px), on the shadcn badge classes. `web-app-v2-notifications-bell.test.ts` refuses a bell, an unread-count query or a `df-badge` written anywhere else.
+
+
+## F141 - Loading and failure read as an empty inbox
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the notifications review (from code)
+
+- The list defaults to `[]`, so while it loads, and when it fails, the panel says
+  `No notifications yet.` A failure looks like an empty inbox (DESIGN.md: a failed load is
+  `V2LoadFailed`).
+
+- **Proposal:** nothing while the read is quick, a short note if it lasts, `V2LoadFailed`
+  with Try again on failure, the empty state only once the read succeeded with no rows.
+
+- **Fixed:** 2026-12-01. Nothing while the read is quick, `Loading notifications…` after 250 ms, `V2LoadFailed` with Try again on failure, the empty state only after a successful empty read. Seen: a forced 500 on `/api/notifications` shows `Notifications could not be loaded` and Try again.
+
+
+## F142 - Unread looks like read
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the notifications review (seen)
+
+- An unread row differs from a read one only by its background: rgb ~251 on 255 in light,
+  the same near-zero step in dark. Colour is the only cue, and it cannot be seen.
+
+- **Proposal:** a dot and a heavier title on unread rows, plus `Unread` for screen readers.
+
+- **Fixed:** 2026-12-01. Unread rows carry a dot, a heavier title and `Unread` for screen readers. Seen in light and dark (the dot follows the ink colour).
+
+
+## F143 - Notifications panel polish
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the notifications review (seen)
+
+- The kicker `Inbox` above the title `Notifications` repeats it (the Account page dropped its
+  kicker for the same reason, F135).
+- My suggestion, not a defect: the email settings (`Delivery Preference`) sit under the list,
+  inside the inbox; they would read better on the Account page. Not part of this fix.
+- Seen fine: the badge in dark mode (light count on the dark bar), the count's tabular
+  figures, `99+` above 99 (from code), the new-row entrance and its reduced-motion variant
+  (from code).
+
+- **Fixed:** 2026-12-01. The `Inbox` kicker is gone; the panel head reads `Notifications`. Delivery Preference stays in the panel (the suggestion was not taken up).

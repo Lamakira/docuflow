@@ -189,7 +189,8 @@ export function V2Shell({ children }: { children: React.ReactNode }) {
   const memberCount = users.length;
   const projectCount = projectsResponse?.total ?? 0;
   const showRail = layout.rail === "fixed" || navOpen;
-  const sheetOpen = surface.kind === "sheet";
+  const sheetOpen = surface.kind !== "none";
+  const phoneSheet = surface.kind === "sheet";
   const returnFocus = useReturnFocus(sheetOpen);
   const entry = workspaceEntry({
     memberships: memberships?.memberships ?? [],
@@ -257,7 +258,7 @@ export function V2Shell({ children }: { children: React.ReactNode }) {
         data-chrome={layout.mode}
         data-page-primary="case-ink"
         data-timer-running={isRunning ? "true" : "false"}
-        data-sheet-open={sheetOpen ? "true" : "false"}
+        data-sheet-open={phoneSheet ? "true" : "false"}
         style={{ height: "100vh", display: "flex", overflow: "hidden" }}
       >
         <V2PageTitle />
@@ -365,24 +366,29 @@ export function V2Shell({ children }: { children: React.ReactNode }) {
                   </div>
                 </main>
               </div>
-              {panel && surface.kind === "side-panel" ? (
-                <V2ContextPanel panel={panel} onClose={() => setPanel(null)} surface="side-panel" />
-              ) : null}
             </div>
           </div>
         </div>
         <Sheet open={sheetOpen} onOpenChange={(open) => { if (!open) setPanel(null); }}>
           <SheetContent onCloseAutoFocus={returnFocus.onCloseAutoFocus}
-            side="bottom"
+            onOpenAutoFocus={(event) => {
+              // The inbox opens on itself, not on its first control: while the list
+              // loads that is an Email toggle, one Enter away from a changed setting.
+              if (panel !== "notifications") return;
+              event.preventDefault();
+              (event.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>(".df-context-sheet-body")?.focus();
+            }}
+            side={phoneSheet ? "bottom" : "right"}
             overlayClassName="df-command-scrim"
-            className="df-v2 df-context-sheet"
+            closeClassName="df-sheet-close"
+            className={phoneSheet ? "df-v2 df-context-sheet" : "df-v2 df-context-drawer"}
           >
-            {panel && surface.kind === "sheet" ? (
+            {panel && sheetOpen ? (
               <>
                 <SheetTitle className="sr-only">
                   {panel === "ask" ? "Ask DocuFlow" : "Notifications"}
                 </SheetTitle>
-                <V2ContextPanel panel={panel} onClose={() => setPanel(null)} surface="sheet" />
+                <V2ContextPanel panel={panel} onClose={() => setPanel(null)} surface={phoneSheet ? "sheet" : "side-panel"} />
               </>
             ) : null}
           </SheetContent>

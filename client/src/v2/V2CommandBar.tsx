@@ -11,7 +11,9 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-import { BellIcon, SearchIcon, SparkleIcon } from "./icons";
+import { SearchIcon, SparkleIcon } from "./icons";
+import { useHeld } from "./useHeld";
+import { V2NotificationsButton } from "./V2NotificationsButton";
 import { V2TimerChip } from "./V2TimerChip";
 import { composeSearch, selectCommandPanel, SEARCH_HINT } from "./chrome";
 import { motionForSurface } from "./motion";
@@ -60,11 +62,6 @@ export function V2CommandBar({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const { data: unread } = useQuery<{ count: number }>({
-    queryKey: ["/api/notifications/unread-count"],
-  });
-  const unreadCount = unread?.count ?? 0;
-
   return (
     <>
       <header className="df-command" data-testid="v2-command-bar">
@@ -101,15 +98,16 @@ export function V2CommandBar({
 
         <V2TimerChip workspaceLabel={timerWorkspaceLabel} />
 
-        <Button variant="outline" type="button" data-testid="v2-ask" onClick={() => onPanel(selectCommandPanel(panel, "ask"))} className="df-btn">
+        <Button variant="outline" type="button" data-testid="v2-ask" aria-expanded={panel === "ask"} aria-haspopup="dialog" onClick={() => onPanel(selectCommandPanel(panel, "ask"))} className="df-btn">
           <SparkleIcon />
           <span className="df-command-label">Ask DocuFlow</span>
         </Button>
 
-        <Button variant="outline" size="icon" type="button" data-testid="v2-notifications" onClick={() => onPanel(selectCommandPanel(panel, "notifications"))} aria-label="Notifications" className="df-btn">
-          <BellIcon />
-          {unreadCount > 0 ? <span className="df-badge">{unreadCount > 99 ? "99+" : unreadCount}</span> : null}
-        </Button>
+        <V2NotificationsButton
+          variant="command"
+          open={panel === "notifications"}
+          onToggle={() => onPanel(selectCommandPanel(panel, "notifications"))}
+        />
       </header>
 
       {searchOpen ? <SearchOverlay workspaceName={workspaceName} onClose={() => setSearchOpen(false)} /> : null}
@@ -139,20 +137,6 @@ function useSettled<T>(value: T, delay: number): T {
     return () => window.clearTimeout(timer);
   }, [value, delay]);
   return settled;
-}
-
-/** True once `on` has held for `delay` ms; false as soon as it drops. */
-function useHeld(on: boolean, delay: number): boolean {
-  const [held, setHeld] = useState(false);
-  useEffect(() => {
-    if (!on) {
-      setHeld(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setHeld(true), delay);
-    return () => window.clearTimeout(timer);
-  }, [on, delay]);
-  return held;
 }
 
 export function SearchOverlay({ workspaceName, onClose }: { workspaceName: string; onClose: () => void }) {
