@@ -281,7 +281,7 @@ describe("projects and documents (characterization)", () => {
     expect(wrongProject.body).toEqual({ message: "Document does not belong to this project" });
   });
 
-  it("searches titles case-sensitively, scoping projects to the caller and documents to the Projects they may see", async () => {
+  it("searches titles whatever the case, scoping projects to the caller and documents to the Projects they may see", async () => {
     const app = await makeApp();
     const owner = await registerUser(app);
     const other = await registerUser(app);
@@ -302,9 +302,9 @@ describe("projects and documents (characterization)", () => {
     expect(documentHits.map((r: { title: string }) => r.title)).toEqual(["Reporting plan"]);
     expect(documentHits[0].projectName).toBe("Reporting Portal");
 
-    // Quirk: LIKE is case-sensitive in Postgres, so the lowercase query misses.
+    // ILIKE since F125: the lowercase query finds the same hits.
     const lowercase = await owner.agent.get("/api/search").query({ q: "reporting" });
-    expect(lowercase.body).toEqual([]);
+    expect(lowercase.body).toEqual(res.body);
 
     const empty = await owner.agent.get("/api/search").query({ q: "" });
     expect(empty.status).toBe(200);

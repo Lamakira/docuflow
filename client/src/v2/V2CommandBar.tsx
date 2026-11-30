@@ -1,23 +1,24 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { useQuery } from "@tanstack/react-query";
-import type { CrmProjectWithDetails } from "@shared/schema";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import type { WorkspaceSearchResponse } from "@shared/workspaceSearch";
 import { useAuth } from "@/hooks/useAuth";
 import {
   CommandDialog,
   CommandEmpty,
+  CommandGroup,
   CommandInput,
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
 import { BellIcon, SearchIcon, SparkleIcon } from "./icons";
 import { V2TimerChip } from "./V2TimerChip";
-import { composeSearch, selectCommandPanel, chromeRefusal, type SearchModel } from "./chrome";
+import { composeSearch, selectCommandPanel, SEARCH_HINT } from "./chrome";
 import { motionForSurface } from "./motion";
 import { type V2CommandPanel, breadcrumbFor } from "./presentation";
 import { useRecordLabel, useRecordRoot } from "./useRecordLabel";
-import { projectVisibleTo } from "./projects";
 import { useV2Chrome } from "./V2Shell";
+import { V2EmptyLine, V2LoadFailed } from "./V2EmptyState";
 import { Button } from "@/components/ui/button";
 
 const SEARCH_MOTION = motionForSurface("search-overlay").enterExit;
@@ -90,7 +91,9 @@ export function V2CommandBar({
           data-testid="v2-search"
         >
           <SearchIcon />
-          <span className="df-search-label">Search {workspaceName}</span>
+          <span className="df-search-fit">
+            <span className="df-search-label">Search {workspaceName}</span>
+          </span>
           <span className="df-keycap">/</span>
         </button>
 
@@ -114,114 +117,81 @@ export function V2CommandBar({
   );
 }
 
-type WorkspaceDocumentSearch = {
-  documents?: Array<{
-    id: string;
-    name: string;
-    access?: string | null;
-    effectiveAccess?: string | null;
-    folder?: { name: string } | null;
-  }>;
-  folders?: Array<{ id: string; name: string }>;
-  filteredByAccess?: boolean;
-  restrictedHidden?: number;
-};
+/** A pause after the last keystroke before searching, so typing sends one request (F126). */
+const SEARCH_PAUSE_MS = 200;
+/** "Searching…" shows only once a request has run this long, so a quick one never flashes. */
+const SEARCHING_DELAY_MS = 250;
 
-async function loadSearch(
-  query: string,
-  viewer: { userId: string; role: string | null },
-): Promise<{ model: SearchModel; knowledgeRefusal: string | null }> {
-  const q = encodeURIComponent(query.trim());
-  const [searchRes, knowledgeRes, projectsRes] = await Promise.all([
-    fetch(`/api/search?q=${q}`, { credentials: "include" }),
-    fetch(`/api/company-documents/search?q=${q}`, { credentials: "include" }),
-    fetch("/api/crm/projects?pageSize=500", { credentials: "include" }),
-  ]);
-  const searchBody = searchRes.ok ? await searchRes.json() : [];
-  const knowledge: WorkspaceDocumentSearch = knowledgeRes.ok ? await knowledgeRes.json() : { documents: [], folders: [] };
-  const hits = Array.isArray(searchBody) ? searchBody : (searchBody.results ?? []);
-  const accessFromBody = !Array.isArray(searchBody) && searchBody.filteredByAccess === true;
-  const accessFact =
-    accessFromBody || knowledge.filteredByAccess === true
-      ? {
-          filteredByAccess: true as const,
-          restrictedHidden:
-            !Array.isArray(searchBody) && typeof searchBody.restrictedHidden === "number"
-              ? searchBody.restrictedHidden
-              : knowledge.restrictedHidden,
-        }
-      : undefined;
-  const projects = projectsRes.ok
-    ? (((await projectsRes.json()) as { data?: CrmProjectWithDetails[] }).data ?? [])
-    : [];
-  const assignedProjectNames = projects
-    .filter((project) => {
-      const memberIds = (project.members ?? [])
-        .map((row) => row.userId || row.user?.id)
-        .filter((id): id is string => Boolean(id));
-      return projectVisibleTo({
-        role: viewer.role,
-        userId: viewer.userId,
-        memberIds,
-        assigneeId: project.assigneeId ?? project.assignee?.id ?? null,
-        opportunityOwnerId: project.opportunityOwnerId ?? null,
-      });
-    })
-    .map((project) => project.project?.name)
-    .filter((name): name is string => Boolean(name));
-  return {
-    model: composeSearch({
-      query,
-      searchHits: hits,
-      workspaceDocuments: (knowledge.documents ?? []).map((document) => ({
-        id: document.id,
-        name: document.name,
-        access: document.access,
-        effectiveAccess: document.effectiveAccess,
-        folderName: document.folder?.name,
-      })),
-      folders: knowledge.folders ?? [],
-      accessFact,
-      assignedProjectNames,
-    }),
-    knowledgeRefusal:
-      knowledgeRes.status === 401 || knowledgeRes.status === 403
-        ? chromeRefusal({ kind: "capability", capability: "View Workspace Documents" })
-        : null,
-  };
+type SearchResult = { query: string; response: WorkspaceSearchResponse };
+
+// One request; the server keeps the reader to what they may see (F127).
+async function loadSearch(query: string): Promise<SearchResult> {
+  const res = await fetch(`/api/workspace-search?q=${encodeURIComponent(query)}`, { credentials: "include" });
+  if (!res.ok) throw new Error("Search failed");
+  return { query, response: (await res.json()) as WorkspaceSearchResponse };
+}
+
+/** `value`, once it has stopped changing for `delay` ms. */
+function useSettled<T>(value: T, delay: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettled(value), delay);
+    return () => window.clearTimeout(timer);
+  }, [value, delay]);
+  return settled;
+}
+
+/** True once `on` has held for `delay` ms; false as soon as it drops. */
+function useHeld(on: boolean, delay: number): boolean {
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (!on) {
+      setHeld(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setHeld(true), delay);
+    return () => window.clearTimeout(timer);
+  }, [on, delay]);
+  return held;
 }
 
 export function SearchOverlay({ workspaceName, onClose }: { workspaceName: string; onClose: () => void }) {
   const [query, setQuery] = useState("");
+  // Where search was opened from (the top-bar button when it was clicked), to
+  // hand focus back on close: the overlay unmounts, so Radix alone lands on <body>.
+  const [opener] = useState<HTMLElement | null>(() =>
+    document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null,
+  );
   const [, navigate] = useLocation();
   const trimmed = query.trim();
+  const settled = useSettled(trimmed, SEARCH_PAUSE_MS);
   const { user } = useAuth();
   const { memberships } = useV2Chrome();
-  const current = memberships?.memberships.find((row) => row.workspaceId === memberships.activeWorkspaceId);
-  const { data, isFetching } = useQuery({
-    queryKey: [
-      "/api/search",
-      trimmed,
-      "v2-chrome",
-      user?.id ?? "",
-      current?.workspaceRole ?? "",
-    ],
-    queryFn: () =>
-      loadSearch(trimmed, {
-        userId: user?.id ?? "",
-        role: current?.workspaceRole?.toLowerCase() || null,
-      }),
-    enabled: trimmed.length > 0,
+  const { data, isFetching, isError, refetch } = useQuery({
+    queryKey: ["/api/workspace-search", settled, user?.id ?? "", memberships?.activeWorkspaceId ?? ""],
+    queryFn: () => loadSearch(settled),
+    enabled: settled.length > 0,
+    // The last results stay on screen while the next search runs.
+    placeholderData: keepPreviousData,
+    // The app's default keeps a query forever; a search must see what was added since.
+    staleTime: 0,
   });
-  const rows = data?.model.rows ?? [];
-  const footer = data?.model.footer ?? null;
-  const knowledgeRefusal = data?.knowledgeRefusal ?? null;
+  const searching = useHeld(trimmed.length > 0 && isFetching, SEARCHING_DELAY_MS);
+  const model = composeSearch({ query: data?.query ?? "", response: data?.response });
+  const failed = trimmed.length > 0 && isError && !isFetching;
+  const current = !isFetching && data?.query === trimmed;
+  const announcement = trimmed && current && !failed ? model.announcement : "";
 
   return (
     <CommandDialog
       open
       onOpenChange={(next) => {
         if (!next) onClose();
+      }}
+      onCloseAutoFocus={(event) => {
+        if (!opener?.isConnected) return;
+        event.preventDefault();
+        opener.focus();
       }}
       shouldFilter={false}
       overlayClassName="df-command-scrim"
@@ -235,41 +205,48 @@ export function SearchOverlay({ workspaceName, onClose }: { workspaceName: strin
         placeholder={`Search ${workspaceName}`}
         data-motion={SEARCH_MOTION}
       />
+      <p className="df-sr-only" aria-live="polite" data-testid="v2-search-count">
+        {announcement}
+      </p>
       <CommandList className="df-search-hits">
-        {knowledgeRefusal ? <p className="df-refusal">{knowledgeRefusal}</p> : null}
-        {!trimmed && !knowledgeRefusal ? (
+        {!trimmed ? (
           // Without this the palette is an input and nothing else, which on a
           // phone reads as a stray field rather than a surface waiting for a
           // query.
-          <CommandEmpty>Type to search {workspaceName}.</CommandEmpty>
+          <CommandEmpty>
+            <V2EmptyLine>{SEARCH_HINT}</V2EmptyLine>
+          </CommandEmpty>
+        ) : searching ? (
+          <p className="df-note">Searching…</p>
         ) : null}
-        {trimmed && !isFetching && rows.length === 0 && !knowledgeRefusal ? (
-          <CommandEmpty>No results in this Workspace.</CommandEmpty>
-        ) : (
-          rows.map((row) => (
-            <CommandItem
-              key={row.id}
-              value={`${row.kind} ${row.title} ${row.id}`}
-              className="df-search-row"
-              onSelect={() => {
-                onClose();
-                navigate(row.href);
-              }}
-            >
-              <span className="df-mono" style={{ width: 74, flex: "none", fontSize: 10, color: "var(--df-archive-slate)" }}>
-                {row.kind}
-              </span>
-              <span style={{ minWidth: 0, flex: 1, fontWeight: 500, fontSize: 13.5 }}>{row.title}</span>
-              {row.meta ? (
-                <span className="df-mono" style={{ fontSize: 10.5, color: "var(--df-archive-slate)" }}>
-                  {row.meta}
-                </span>
-              ) : null}
-            </CommandItem>
-          ))
-        )}
+        {!trimmed || searching ? null : failed ? (
+          <V2LoadFailed title="Search failed" onRetry={() => void refetch()} />
+        ) : current && model.noHits ? (
+          <CommandEmpty>
+            <V2EmptyLine>{model.noHits}</V2EmptyLine>
+          </CommandEmpty>
+        ) : null}
+        {!trimmed || failed
+          ? null
+          : model.groups.map((group) => (
+              <CommandGroup key={group.kind} heading={group.heading}>
+                {group.rows.map((row) => (
+                  <CommandItem
+                    key={row.id}
+                    value={row.id}
+                    className="df-search-row"
+                    onSelect={() => {
+                      onClose();
+                      navigate(row.href);
+                    }}
+                  >
+                    <span className="df-search-title">{row.title}</span>
+                    {row.meta ? <span className="df-search-meta">{row.meta}</span> : null}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            ))}
       </CommandList>
-      {footer ? <div className="df-search-foot">{footer}</div> : null}
     </CommandDialog>
   );
 }

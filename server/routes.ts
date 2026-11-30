@@ -132,6 +132,7 @@ import {
 } from "./modules/knowledge/documentAccess";
 import { canChangeAccess, keepsClosedFolders } from "@shared/documentAccess";
 import { registerKnowledgeRoutes } from "./modules/knowledge/http";
+import { searchWorkspace } from "./modules/workspaceSearch";
 import {
   syncDocumentVideoTranscripts,
   getTranscriptStatus,
@@ -728,6 +729,17 @@ export async function registerRoutes(
     } catch (error) {
       console.error("Error searching:", error);
       res.status(500).json({ message: "Failed to search" });
+    }
+  });
+
+  // v2 search (F125): every kind the reader may see, grouped, in one request.
+  app.get("/api/workspace-search", isAuthenticated, async (req: any, res) => {
+    try {
+      const query = typeof req.query.q === "string" ? req.query.q : "";
+      res.json(await searchWorkspace(getUserId(req)!, query));
+    } catch (error) {
+      console.error("Error searching the Workspace:", error);
+      res.status(500).json({ message: "Search failed" });
     }
   });
 

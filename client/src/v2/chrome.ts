@@ -15,114 +15,79 @@ import {
 import { documentHref, projectDocumentHref } from "./library";
 import { administrationTabHref, type V2CommandPanel } from "./presentation";
 import { projectHref, teamDailyUpdatesHref } from "./today";
+import {
+  WORKSPACE_SEARCH_KINDS,
+  type WorkspaceSearchHit,
+  type WorkspaceSearchKind,
+  type WorkspaceSearchResponse,
+} from "@shared/workspaceSearch";
 import { notificationOrigin, workspaceRoleInCopy } from "./workspace";
 import { MONTHS } from "./dates";
 import { capitalize } from "./text";
 
-export type SearchHit = {
-  type: string;
-  id: string;
-  title: string;
-  projectName?: string;
+/** The headings of the search results, one per kind, in the server's order (F125). */
+export const SEARCH_GROUP_HEADINGS: Record<WorkspaceSearchKind, string> = {
+  project: "Projects",
+  opportunity: "Opportunities",
+  client: "Clients",
+  task: "Tasks",
+  document: "Project Documentation",
+  "workspace-document": "Workspace Documents",
+  folder: "Folders",
 };
 
-export type SearchWorkspaceDocument = {
-  id: string;
-  name: string;
-  access?: string | null;
-  effectiveAccess?: string | null;
-  folderName?: string | null;
-};
-
-export type SearchFolder = {
-  id: string;
-  name: string;
-};
-
-export type SearchAccessFact = {
-  filteredByAccess: true;
-  restrictedHidden?: number;
-};
+export const SEARCH_HINT = "Search Projects, Opportunities, Clients, Tasks and documents.";
 
 export type SearchRow = {
   id: string;
-  kind: string;
   title: string;
   meta: string | null;
   href: string;
 };
 
-export type SearchModel = {
+export type SearchGroupModel = {
+  kind: WorkspaceSearchKind;
+  heading: string;
   rows: SearchRow[];
-  footer: string | null;
 };
 
-export function composeSearch(input: {
-  query: string;
-  searchHits: SearchHit[];
-  workspaceDocuments: SearchWorkspaceDocument[];
-  folders: SearchFolder[];
-  accessFact?: SearchAccessFact;
-  assignedProjectNames?: string[];
-}): SearchModel {
-  if (!input.query.trim()) {
-    return { rows: [], footer: null };
-  }
-  const rows: SearchRow[] = [];
-  const assigned =
-    input.assignedProjectNames === undefined
-      ? null
-      : new Set(input.assignedProjectNames.map((name) => name.toLowerCase()));
+export type SearchModel = {
+  groups: SearchGroupModel[];
+  count: number;
+  /** What the polite live region reads once a search lands. */
+  announcement: string;
+  /** The line shown when the query found nothing, else null. */
+  noHits: string | null;
+};
 
-  for (const hit of input.searchHits) {
-    if (hit.type === "document" && assigned) {
-      const projectName = (hit.projectName ?? "").toLowerCase();
-      if (!projectName || !assigned.has(projectName)) continue;
-    }
-    rows.push({
-      id: `${hit.type}-${hit.id}`,
-      kind: capitalize(hit.type),
-      title: hit.title,
-      meta: hit.projectName ?? null,
-      href:
-        hit.type === "project"
-          ? projectHref(hit.id)
-          : hit.type === "document"
-            ? projectDocumentHref(hit.id)
-            : "/project-documentation",
+/**
+ * The search overlay over `/api/workspace-search`. The server already kept the
+ * reader to what they may see (F127): every hit it sent is shown, grouped by
+ * kind in a fixed order.
+ */
+export function composeSearch(input: { query: string; response: WorkspaceSearchResponse | null | undefined }): SearchModel {
+  const query = input.query.trim();
+  if (!query || !input.response) return { groups: [], count: 0, announcement: "", noHits: null };
+  const byKind = new Map<WorkspaceSearchKind, WorkspaceSearchHit[]>();
+  for (const group of input.response.groups) byKind.set(group.kind, [...(byKind.get(group.kind) ?? []), ...group.hits]);
+  const groups: SearchGroupModel[] = [];
+  for (const kind of WORKSPACE_SEARCH_KINDS) {
+    const hits = byKind.get(kind) ?? [];
+    if (hits.length === 0) continue;
+    groups.push({
+      kind,
+      heading: SEARCH_GROUP_HEADINGS[kind],
+      rows: hits.map((hit) => ({ id: `${kind}-${hit.id}`, title: hit.title, meta: hit.meta || null, href: hit.href })),
     });
   }
-
-  for (const folder of input.folders) {
-    rows.push({
-      id: `folder-${folder.id}`,
-      kind: "Folder",
-      title: folder.name,
-      meta: null,
-      href: "/documents",
-    });
-  }
-
-  for (const document of input.workspaceDocuments) {
-    if (!isReadableDocument(document)) continue;
-    rows.push({
-      id: `document-${document.id}`,
-      kind: "Document",
-      title: document.name,
-      meta: document.folderName ?? null,
-      href: documentHref(document.id),
-    });
-  }
-
-  return { rows, footer: searchFooter(input.accessFact) };
-}
-
-function searchFooter(fact: SearchAccessFact | undefined): string | null {
-  if (!fact?.filteredByAccess) return null;
-  if (typeof fact.restrictedHidden === "number") {
-    return `Results filtered by your access · ${fact.restrictedHidden} restricted items hidden`;
-  }
-  return "Results filtered by your access";
+  const count = groups.reduce((total, group) => total + group.rows.length, 0);
+  const noHits = count === 0 ? `Nothing matches “${query}”` : null;
+  return {
+    groups,
+    count,
+    announcement: noHits ?? (count === 1 ? "1 result" : `${count} results`),
+    noHits,
+  };
 }
 
 export type TimerChipCommand = "start" | "pause" | "resume" | "stop";

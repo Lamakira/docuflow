@@ -396,25 +396,17 @@ describe("Workspace Document editor from live knowledge writes (#189)", () => {
 });
 
 describe("Search citations honor Document Access (#189)", () => {
-  it("opens a Project Document hit in the editor and still hides Restricted Workspace Documents", () => {
+  // Who may see a hit is the search route's to decide (F127, workspace-search.test.ts).
+  it("opens a Project Document hit in the editor, under its Project's name", () => {
     const model = composeSearch({
       query: "notes",
-      searchHits: [
-        { type: "document", id: "d1", title: "Scope notes", projectName: "Ledger rebuild" },
-        { type: "document", id: "hidden", title: "Salary bands", projectName: "Payroll overhaul" },
-      ],
-      workspaceDocuments: [
-        { id: "open", name: "Leave policy", access: "workspace" },
-        { id: "hidden", name: "Payroll bands", access: "restricted" },
-      ],
-      folders: [],
-      assignedProjectNames: ["Ledger rebuild"],
+      response: {
+        groups: [{ kind: "document", hits: [{ id: "d1", title: "Scope notes", meta: "Ledger rebuild", href: "/document/d1" }] }],
+      },
     });
-    expect(model.rows.find((row) => row.title === "Scope notes")?.href).toBe("/document/d1");
+    const row = model.groups.find((group) => group.heading === "Project Documentation")?.rows[0];
+    expect(row).toMatchObject({ title: "Scope notes", meta: "Ledger rebuild", href: "/document/d1" });
     expect(matchV2Route("/document/d1").kind).toBe("document-editor");
-    expect(model.rows.map((row) => row.title)).not.toContain("Payroll bands");
-    expect(model.rows.map((row) => row.title)).not.toContain("Salary bands");
-    expect(JSON.stringify(model)).not.toContain("Payroll");
   });
 });
 

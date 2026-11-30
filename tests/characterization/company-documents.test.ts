@@ -345,10 +345,10 @@ describe("company documents and folders (characterization)", () => {
     expect(res.body.documents.map((d: { name: string }) => d.name)).toEqual(["Security handbook"]);
     expect(res.body.folders.map((f: { name: string }) => f.name)).toEqual(["Security policies"]);
 
-    // Quirk: both searches use LIKE, which is case-sensitive in Postgres, so the
-    // obvious lowercase query from a search box finds nothing.
+    // Both searches use ILIKE since F125, so the lowercase query from a search
+    // box finds the same.
     const lowercase = await user.agent.get("/api/company-documents/search").query({ q: "security" });
-    expect(lowercase.body).toEqual({ documents: [], folders: [] });
+    expect(lowercase.body).toEqual(res.body);
 
     // Quirk: an empty query short-circuits to two empty lists.
     const blank = await user.agent.get("/api/company-documents/search").query({ q: "  " });

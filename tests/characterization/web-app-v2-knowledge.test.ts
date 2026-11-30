@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { composeAsk, composeSearch } from "../../client/src/v2/chrome";
+import { composeAsk } from "../../client/src/v2/chrome";
 import {
   FILE_ZOOM_MAX,
   FILE_ZOOM_MIN,
@@ -435,7 +435,8 @@ describe("Document Access still hides restricted Knowledge (#216)", () => {
     fileName: "payroll.pdf",
   };
 
-  it("hides a restricted File from the library, from search, and from Ask", () => {
+  // Search: the route leaves it out (workspace-search.test.ts, F127).
+  it("hides a restricted File from the library and from Ask", () => {
     const library = composeLibrary({
       now: new Date("2026-09-15T12:00:00.000Z"),
       workspaceName: "Harbor Co",
@@ -449,16 +450,6 @@ describe("Document Access still hides restricted Knowledge (#216)", () => {
     });
     expect(JSON.stringify(library.rows)).not.toContain("Payroll");
     expect(library.rows).toHaveLength(1);
-
-    const search = composeSearch({
-      query: "payroll",
-      searchHits: [],
-      workspaceDocuments: [restricted, { id: "doc-open", name: "Handbook", access: "workspace" }],
-      folders: [],
-      accessFact: { filteredByAccess: true, restrictedHidden: 1 },
-    });
-    expect(JSON.stringify(search.rows)).not.toContain("Payroll");
-    expect(search.footer).toContain("restricted");
 
     const ask = composeAsk({
       messages: [

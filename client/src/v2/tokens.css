@@ -600,6 +600,7 @@
    Ask's caption (still read aloud) and the Timer's title (#370, F23). */
 @container (max-width: 760px) {
   .df-command .df-crumb,
+  .df-command .df-search-fit,
   .df-command .df-search-label,
   .df-command .df-keycap,
   .df-command .df-chip-text {
@@ -623,10 +624,31 @@
   }
 }
 
+/* The label's box: one line high, clipping a second. A label that cannot keep a
+   readable length (`S…` at 1024px, F128) wraps onto that hidden line after the
+   empty ::before item, and the button shows its icon and keycap only. */
+.df-search-fit {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  line-height: 1.4;
+  height: 1.4em;
+  overflow: hidden;
+}
+
+/* As tall as the box, so a wrapped label starts below the clip. */
+.df-search-fit::before {
+  content: "";
+  flex: none;
+  width: 0;
+  height: 100%;
+}
+
 /* One line, cut with an ellipsis, rather than a label that wraps and grows the bar. */
 .df-search-label {
   flex: 1;
-  min-width: 0;
+  min-width: 6em;
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
@@ -3721,12 +3743,21 @@ button.df-activity-row {
   background: var(--df-cold-stock);
 }
 
-.df-search-foot {
-  padding: var(--df-space-2) var(--df-space-4);
-  background: var(--df-cold-stock);
-  font-family: var(--df-font-data);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--df-text-1);
+.df-search-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  font-size: var(--df-text-3);
+  overflow-wrap: anywhere;
+}
+
+/* The line under a hit's name (its Client, Project or Folder), muted, in the UI face. */
+.df-search-meta {
+  flex: 0 1 auto;
+  max-width: 45%;
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-size: var(--df-text-2);
   color: var(--df-archive-slate);
 }
 
