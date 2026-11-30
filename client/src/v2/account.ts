@@ -7,9 +7,8 @@ export function accountProfileSyncPath(): string {
 }
 
 export const ACCOUNT_PAGE = {
-  kicker: "Account",
   title: "Your account",
-  lead: "Your profile, email, password, second factor and sessions are held by our sign-in provider. Changes to your name, photo or email follow you across DocuFlow.",
+  lead: "Your name, photo and email show in every Workspace you belong to.",
 };
 
 type ClerkProfileUser = {
@@ -29,6 +28,18 @@ export function profileSignature(user: ClerkProfileUser | null | undefined): str
     user.hasImage ? (user.imageUrl ?? "") : "",
     user.primaryEmailAddress?.emailAddress ?? "",
   ].join("|");
+}
+
+/** The four fields the sync copies; the sync response and the cached User carry them. */
+const SYNCED_FIELDS = ["firstName", "lastName", "email", "profileImageUrl"] as const;
+
+/** True when the app's cached User is missing or differs from what the sync just wrote. */
+export function profileSyncChangedUser(cached: unknown, synced: unknown): boolean {
+  if (!cached || typeof cached !== "object") return true;
+  if (!synced || typeof synced !== "object") return true;
+  const before = cached as Record<string, unknown>;
+  const after = synced as Record<string, unknown>;
+  return SYNCED_FIELDS.some((field) => (before[field] ?? null) !== (after[field] ?? null));
 }
 
 export type AccountThemeMode = "light" | "dark";
@@ -73,7 +84,7 @@ export function accountProfileAppearance(mode: AccountThemeMode): ClerkAppearanc
     },
     elements: {
       rootBox: { width: "100%", maxWidth: "100%" },
-      cardBox: { width: "100%", maxWidth: "100%", boxShadow: "none", border: `1px solid ${c.divider}` },
+      cardBox: { width: "100%", maxWidth: "100%", height: "auto", boxShadow: "none", border: `1px solid ${c.divider}` },
       // The page's primary action wears the v2 amber fill with ink, in both modes.
       formButtonPrimary: {
         backgroundColor: PRIMARY_ACTION.fill,
@@ -82,6 +93,10 @@ export function accountProfileAppearance(mode: AccountThemeMode): ClerkAppearanc
         boxShadow: "none",
         "&:hover, &:active": { backgroundColor: PRIMARY_ACTION.edge },
       },
+      // The page has its own head: the card's `Account` title and its line go.
+      navbar: { "& h1, & h1 + p": { display: "none" } },
+      // `Primary`, `Default`, `This device`: the provider's own grey is unreadable.
+      badge: { color: c.slate, backgroundColor: "transparent", border: `1px solid ${c.divider}` },
       // Account deletion is DocuFlow's own flow (ADR-0015), below the profile.
       profileSection__danger: { display: "none" },
     },

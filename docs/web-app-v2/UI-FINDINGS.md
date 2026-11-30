@@ -2686,3 +2686,160 @@ every customer the addresses of all DocuFlow staff.
   back where search was opened; folders open themselves; the count announced.
 
 - **Fixed:** 2026-11-30. The top bar shows the icon and `/` when the label does not fit (seen at 1024 px); focus goes back to the search button when it was opened from there (seen); a folder opens Workspace Documents on that folder, expanded (seen: Company handbook); the count is announced (`16 results`); the kind column gave way to grouped headings.
+
+## F129 - A failed load offers account deletion as if nothing stood in the way
+
+- **Status:** closed - fixed 2026-11-30
+- **Found:** 2026-11-30, the settings review (Account page, from code)
+
+- When `GET /api/account/deletion` fails, the page shows `Your account could not be loaded`
+  and still draws the deletion cards from a stand-in state (`data ?? { ownedWorkspaces: [],
+  gracePeriodDays: 0 }` in `V2AccountPage`): `You own no Workspace. Nothing stands in the
+  way.`, `A 0-day window opens first`, and the confirm field enabled. An Owner of two
+  Workspaces is told nothing blocks them. The server still refuses their request
+  (`OwnedWorkspaceRemainsError`): what is wrong is what the page says, not what it lets
+  through.
+
+- **Proposal:** on a failed load, the deletion part is the failed state with Try again, and
+  nothing else; the cards only render from a real answer.
+
+- **Fixed:** 2026-11-30. A failed read shows `Delete your account` and only `Account deletion could not be loaded` with Try again; the cards render only from a real answer (seen, with the read put in error through the app's own query cache; Try again brought the cards back).
+
+
+## F130 - Deleting an account leaves the sign-in account
+
+- **Status:** closed - fixed 2026-11-30
+- **Found:** 2026-11-30, the settings review (from code)
+
+- When the window closes, `eraseAccount` pseudonymises the DocuFlow row and archives its
+  Memberships, and unlinks the sign-in identity (`identityProviderSubjectId: null`). The
+  sign-in account itself is never deleted: its email, name, photo, password and connected
+  Google account stay with the sign-in provider. The `IdentityProvider` port has no way to
+  delete, ban or revoke an identity, and nothing in `server/` deletes a Clerk User. Signed in
+  again, that person is a provider identity linked to no User (`resolveIdentitySession`), and
+  self-service registration lets them start over.
+- ADR-0015 has account deletion erase controller-side data; the sign-in account (Identity
+  class) is controller-side, so this is a gap against the decision, not a choice.
+- The page says the profile, email and password are held by the sign-in provider, and
+  `Delete your account` reads as if they go too.
+
+- **Proposal:** delete the sign-in account when the deletion completes (through the
+  `IdentityProvider` port), and say on the page that it goes with it.
+
+- **Fixed:** 2026-11-30. The `IdentityProvider` port gains `deleteIdentity`; Clerk's adapter deletes the user, a 404 counting as already gone. When a window closes, the sign-in account goes first, before any DocuFlow write: if the provider fails, the request stays pending and the next tick retries. The scheduler must pass the provider (no default). The page says the sign-in goes too. Tests with the fake provider: deleted on completion, kept and retried after a failure, skipped for an account never linked. Only the provider call is caught: a database failure still surfaces. Clerk answers 404 for a missing user (checked against the dev instance with a made-up id), so a retry after a half-finished run completes. The real deletion of a Clerk user has not been run.
+
+
+## F131 - Destructive actions wear the main button
+
+- **Status:** closed - fixed 2026-11-30
+- **Found:** 2026-11-30, the settings review (seen unless marked)
+
+- `Delete this Workspace` is the amber primary button (measured `rgb(233, 162, 59)`), the
+  same as a routine save. `Start deletion` is the same `Button variant="default"` (from code:
+  the dev account owns Workspaces, so its start state did not render).
+- `Transfer to another Member` hands the Workspace over in one click, to the first Member of
+  the list, preselected, with no confirmation (from code; the dev Workspaces have no other
+  Member, so not seen). The giver becomes an Administrator
+  (`transferWorkspaceOwnership`); only the new Owner can hand it back.
+
+- **Proposal:** the pattern Billing already uses for Cancel at period end (#245 F1): a
+  `df-danger-row` with its consequence, and `DestructiveConfirm` (`V2DestructiveConfirm.tsx`,
+  shadcn AlertDialog, the dismissal focused) for Delete this Workspace, Start deletion and the
+  transfer, which names the person; no preselected successor.
+
+- **Fixed:** 2026-11-30. Start deletion and Delete this Workspace are the destructive button (seen: Delete this Workspace red in both modes); the typed text stays their confirmation, with no dialog: the 30-day window undoes an account deletion. The transfer asks through `DestructiveConfirm` (neutral), naming the new Owner and saying the giver becomes an Administrator; no Member is preselected (`Choose a Member`, then `Choose the new Owner first.` beside the disabled button). Seen with Members put in the query cache: `Choose a Member`, the note, the disabled trigger, then the dialog naming the person, Keep ownership focused, Escape closing it and focus back on the trigger (not confirmed). Start deletion seen red (`rgb(149, 35, 42)`) with no owned Workspace.
+
+
+## F132 - The confirm fields
+
+- **Status:** closed - fixed 2026-11-30
+- **Found:** 2026-11-30, the settings review (seen)
+
+- A Workspace's confirm field has no visible label (`aria-label` only) and its placeholder is
+  the Workspace's name, in grey at 16 px: the field looks already filled.
+- Typing `docuflow` for `DocuFlow` leaves `Delete this Workspace` disabled with no word why;
+  the disabled button is skipped by Tab, so a keyboard user never meets it.
+- When Workspaces block the deletion, the account confirm field is disabled and the button is
+  a disabled sentence, `Transfer or delete your Workspaces first`, repeating the card above.
+- `Type delete my account to confirm` is `#8a94a6` at 12 px on white: 3.0:1. That is the
+  `--df-muted-ink` token, app-wide; F21 met it on Today and removed the labels instead of
+  changing the token.
+
+- **Proposal:** a visible label (`Type DocuFlow to confirm`), no placeholder, the name
+  compared without surrounding spaces; the button stays enabled and says what is missing when
+  pressed; while Workspaces block it, the confirm form is replaced by one line saying so.
+
+- **Fixed:** 2026-11-30. Both fields are the shadcn Input with a visible label above (`Type DocuFlow to confirm`), no placeholder; the button stays enabled, a wrong or empty value sends nothing, says `Type DocuFlow exactly as shown to delete it.` under the field and focuses it (seen). The Workspace name is compared and sent trimmed. While Workspaces block it, the Deletion window says `Transfer or delete the Workspaces above first.` and offers no form (seen). Labels use `--df-archive-slate` (`rgb(89, 101, 122)` light, `rgb(154, 166, 184)` dark, measured). Both fields are capped at 320 px; the label sits above the field and its button. A wrong phrase on the account form gives `Type delete my account to confirm.` and focus (seen).
+
+
+## F133 - A bare count beside each Workspace you own
+
+- **Status:** closed - fixed 2026-11-30
+- **Found:** 2026-11-30, the settings review (seen)
+
+- Each owned Workspace shows `0` at the right of its name: the number of other Members, with
+  no unit. The line under it already says `You are its only Member`.
+
+- **Proposal:** remove it.
+
+- **Fixed:** 2026-11-30. The count is gone (seen).
+
+
+## F134 - The sign-in provider's badges cannot be read
+
+- **Status:** closed - fixed 2026-11-30
+- **Found:** 2026-11-30, the settings review (seen)
+
+- `Primary` beside the email, `Default` beside the authenticator and `This device` beside the
+  session are near-invisible: text `color(srgb 0.847 0.871 0.902 / 0.62)` on white (all three
+  measured in light), a light grey near the divider colour. In dark they were seen as
+  near-invisible too, not measured.
+
+- **Proposal:** style the provider's badge element in `accountProfileAppearance` with the
+  muted ink of each mode, checked at 4.5:1.
+
+- **Fixed:** 2026-11-30. The badges take the slate ink with a divider border: `rgb(89, 101, 122)` in light, `rgb(154, 166, 184)` in dark (measured on Primary, Default, This device).
+
+
+## F135 - "Account" four times, three page titles
+
+- **Status:** closed - fixed 2026-11-30
+- **Found:** 2026-11-30, the settings review (seen)
+
+- The menu entry `Account`, the kicker `Account` above the title, the title `Your account`,
+  then the provider card's own `Account` / `Manage your account info.` The page has three
+  `h1` (`Your account`, `Account`, `Profile details`), and the cards under `Delete your
+  account` (an `h2`) are `h2` too.
+- The subhead runs three lines at 489 px and speaks of a `sign-in provider`.
+
+- **Proposal:** no kicker; hide the provider card's own header; the cards under Delete your
+  account become `h3`; a one-sentence subhead in the reader's words.
+
+- **Fixed:** 2026-11-30. No kicker; the provider card's own `Account` header is hidden; the subhead reads `Your name, photo and email show in every Workspace you belong to.`; the cards under Delete your account are `h3`. Two `h1` remain: the page title and the provider's own section title (`Profile details`, `Security`), which its markup decides. On a phone the provider's menu toggle still reads `Account` (it opens Profile and Security), left as is.
+
+
+## F136 - Account polish
+
+- **Status:** closed - fixed 2026-11-30
+- **Found:** 2026-11-30, the settings review (seen unless marked)
+
+- The provider card is 704 px tall for three rows of profile; most of it is empty.
+- `What stays behind` runs about 190 characters a line at 12 px (`max-width: none`).
+- The kicker (`#8a94a6`, 10 px) reads 2.8:1 on the page background (the same token as F132).
+- `Set up in your account`, on the screen a Workspace shows when it requires a second factor,
+  opens the Profile tab; the authenticator sits under Security (`/account#/security` opens it,
+  seen).
+- Each visit re-reads every query of the app: the profile sync runs on mount on purpose (#316)
+  and invalidates everything (`useProfileSync`, from code). My suggestion, not a defect:
+  invalidate only when the sync changed something.
+- Seen fine: keyboard focus ring on the fields, dark mode apart from F134, the page at 375 and
+  320 px (no horizontal scroll, the Deletion window card included), a long unbroken Workspace
+  name wraps in its card, the Security tab and Update profile form. Motion: the grace card
+  fades only and the confirm fields do not move (from code).
+- Not seen: a failed load (F129), a transfer (no other Member in dev), the start and scheduled
+  states of the deletion (the dev account owns Workspaces; nothing was started on purpose).
+
+- **Proposal:** the provider card as tall as its content; copy at the reading width the other
+  cards use; the kicker goes with F135; the second-factor link opens Security.
+
+- **Fixed:** 2026-11-30. The provider card is as tall as its content (388 px, seen); the copy keeps a 68ch reading width; `Set up in your account` opens `/account#/security` (the Security tab, seen); the profile sync invalidates the app's reads only when the synced name, email or photo differ from the cached User (seen: on a visit every read goes out once). Seen at 375 and 320 px and in dark mode; no console error after a reload. The sync request itself goes out twice on a visit, not compared with main.

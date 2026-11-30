@@ -7,12 +7,15 @@ import {
   accountProfileAppearance,
   accountProfileSyncPath,
   profileSignature,
+  profileSyncChangedUser,
   type AccountThemeMode,
 } from "./account";
 import { motionForSurface } from "./motion";
 import { errorMessage, isStandingRefusal, NETWORK_FAILURE, notify } from "./notify";
-import { V2FilterSelect } from "./V2Select";
+import { V2FilterSelect, V2_SELECT_NONE } from "./V2Select";
+import { DestructiveConfirm } from "./V2DestructiveConfirm";
 import {
+  accountDeletionConfirmed,
   accountDeletionPath,
   composeAccountDeletion,
   workspaceOwnerPath,
@@ -21,6 +24,7 @@ import {
   type OwnedWorkspaceRow,
 } from "./lifecycle";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useTheme } from "@/components/ThemeProvider";
 import { SkeletonSection, V2PageSkeleton } from "./V2Skeleton";
 import { V2LoadFailed } from "./V2EmptyState";
@@ -57,10 +61,13 @@ function useProfileSync() {
 
   const sync = useMutation({
     mutationFn: () => apiRequest("POST", accountProfileSyncPath()),
-    onSuccess: async () => {
+    onSuccess: async (synced) => {
       setRefusal(null);
-      // Names show across the app, so every read is stale.
-      await queryClient.invalidateQueries();
+      // Names show across the app, so every read is stale, but only when the
+      // sync changed something: a visit that found nothing new re-reads nothing.
+      if (profileSyncChangedUser(queryClient.getQueryData(["/api/auth/user"]), synced)) {
+        await queryClient.invalidateQueries();
+      }
     },
     onError: (error: Error) => {
       if (errorMessage(error) === NETWORK_FAILURE) return notify.error(error);
@@ -88,6 +95,8 @@ function useProfileSync() {
 export function V2AccountPage() {
   const [confirmation, setConfirmation] = useState("");
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [phraseError, setPhraseError] = useState<string | null>(null);
+  const phraseField = useRef<HTMLInputElement>(null);
   const mode = useAccountThemeMode();
   const profileRefusal = useProfileSync();
 
@@ -95,12 +104,9 @@ export function V2AccountPage() {
     queryKey: [accountDeletionPath()],
   });
 
-  const state: AccountDeletionState = data ?? {
-    ownedWorkspaces: [],
-    scheduled: null,
-    gracePeriodDays: 0,
-  };
-  const page = composeAccountDeletion({ state, confirmation });
+  // Only a real answer composes the deletion cards: a failed read says nothing
+  // about Workspaces, so it must not read as "you own none".
+  const page = data ? composeAccountDeletion({ state: data, confirmation }) : null;
 
   async function refresh() {
     // Transferring or deleting a Workspace changes what this User belongs to,
@@ -118,6 +124,7 @@ export function V2AccountPage() {
     mutationFn: () => apiRequest("POST", accountDeletionPath()),
     onSuccess: async () => {
       setConfirmation("");
+      setPhraseError(null);
       setRefusal(null);
       await refresh();
       notify.success("Account deletion scheduled");
@@ -152,7 +159,6 @@ export function V2AccountPage() {
   return (
     <div className="df-page" data-testid="v2-account">
       <V2PageHead
-        above={<div className="df-mono df-account-kicker">{ACCOUNT_PAGE.kicker}</div>}
         title={ACCOUNT_PAGE.title}
         subhead={ACCOUNT_PAGE.lead}
       />
@@ -164,87 +170,111 @@ export function V2AccountPage() {
         <UserProfile routing="hash" appearance={accountProfileAppearance(mode)} />
       </section>
 
-      <h2 className="df-account-deletion-heading">{page.title}</h2>
-      <p className="df-subhead">{page.lead}</p>
+      {isError || !page ? (
+        <>
+          <h2 className="df-account-deletion-heading">Delete your account</h2>
+          <V2LoadFailed
+            title="Account deletion could not be loaded"
+            onRetry={() => refetch()}
+            testId="v2-account-load-failed"
+          />
+        </>
+      ) : (
+        <>
+          <h2 className="df-account-deletion-heading">{page.title}</h2>
+          <p className="df-subhead">{page.lead}</p>
+          {refusal ? <p className="df-refusal" data-testid="v2-account-refusal">{refusal}</p> : null}
 
-      {isError ? (
-        <V2LoadFailed
-          title="Your account could not be loaded"
-          onRetry={() => refetch()}
-          testId="v2-account-load-failed"
-        />
-      ) : null}
-      {refusal ? <p className="df-refusal" data-testid="v2-account-refusal">{refusal}</p> : null}
+          {page.precondition.rows.length > 0 ? (
+            <section className="df-card df-account-owned" data-testid="v2-account-owned">
+              <div className="df-card-head">
+                <h3 className="df-card-title">Workspaces you own</h3>
+              </div>
+              {/* The precondition is stated on the card that holds it, not only in
+                  a header subhead the narrow chrome hides. */}
+              <p className="df-card-sub df-account-precondition">{page.precondition.copy}</p>
+              {page.precondition.rows.map((row) => (
+                <OwnedWorkspaceCard key={row.workspaceId} row={row} onRefusal={setRefusal} onDone={refresh} />
+              ))}
+            </section>
+          ) : null}
 
-      {page.precondition.rows.length > 0 ? (
-        <section className="df-card df-account-owned" data-testid="v2-account-owned">
-          <div className="df-card-head">
-            <h2 className="df-card-title">Workspaces you own</h2>
-          </div>
-          {/* The precondition is stated on the card that holds it, not only in
-              a header subhead the narrow chrome hides. */}
-          <p className="df-card-sub df-account-precondition">{page.precondition.copy}</p>
-          {page.precondition.rows.map((row) => (
-            <OwnedWorkspaceCard key={row.workspaceId} row={row} onRefusal={setRefusal} onDone={refresh} />
-          ))}
-        </section>
-      ) : null}
+          <section className="df-card df-account-survives" data-testid="v2-account-survives">
+            <div className="df-card-head">
+              <h3 className="df-card-title">What stays behind</h3>
+            </div>
+            <p className="df-card-sub">{page.survives}</p>
+          </section>
 
-      <section className="df-card df-account-survives" data-testid="v2-account-survives">
-        <div className="df-card-head">
-          <h2 className="df-card-title">What stays behind</h2>
-        </div>
-        <p className="df-card-sub">{page.survives}</p>
-      </section>
-
-      <section
-        className="df-card df-account-grace"
-        data-motion={page.grace.active ? GRACE_MOTION : "none"}
-        data-testid="v2-account-grace"
-      >
-        <div className="df-card-head">
-          <h2 className="df-card-title">{page.grace.active ? "Deletion scheduled" : "Deletion window"}</h2>
-        </div>
-        {page.precondition.met ? (
-          <p className="df-card-sub df-account-precondition">{page.precondition.copy}</p>
-        ) : null}
-        <p className="df-card-sub">{page.grace.copy}</p>
-        {page.grace.completesOn ? (
-          <p className="df-mono df-account-date" data-testid="v2-account-completes-on">
-            {page.grace.completesOn}
-          </p>
-        ) : null}
-
-        {page.action === "cancel" ? (
-          <Button variant="default" type="button" data-testid="v2-account-cancel" disabled={cancel.isPending} onClick={() => cancel.mutate()} className="df-btn">
-            {page.actionLabel}
-          </Button>
-        ) : (
-          <form
-            className="df-account-confirm"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (page.canSubmit) start.mutate();
-            }}
+          <section
+            className="df-card df-account-grace"
+            data-motion={page.grace.active ? GRACE_MOTION : "none"}
+            data-testid="v2-account-grace"
           >
-            <label className="df-account-confirm-label" htmlFor="v2-account-confirm">
-              Type <span className="df-mono">{page.confirmPhrase}</span> to confirm
-            </label>
-            <input
-              id="v2-account-confirm"
-              value={confirmation}
-              autoComplete="off"
-              data-motion={CONFIRM_MOTION}
-              data-testid="v2-account-confirm"
-              disabled={!page.precondition.met}
-              onChange={(event) => setConfirmation(event.target.value)}
-            />
-            <Button variant="default" type="submit" data-testid="v2-account-start" disabled={!page.canSubmit || start.isPending} className="df-btn">
-              {page.actionLabel}
-            </Button>
-          </form>
-        )}
-      </section>
+            <div className="df-card-head">
+              <h3 className="df-card-title">{page.grace.active ? "Deletion scheduled" : "Deletion window"}</h3>
+            </div>
+            {page.precondition.met ? (
+              <p className="df-card-sub df-account-precondition">{page.precondition.copy}</p>
+            ) : null}
+            <p className="df-card-sub">{page.grace.copy}</p>
+            {page.grace.completesOn ? (
+              <p className="df-mono df-account-date" data-testid="v2-account-completes-on">
+                {page.grace.completesOn}
+              </p>
+            ) : null}
+
+            {page.action === "cancel" ? (
+              <Button variant="default" type="button" data-testid="v2-account-cancel" disabled={cancel.isPending} onClick={() => cancel.mutate()} className="df-btn">
+                {page.actionLabel}
+              </Button>
+            ) : page.action === "blocked" ? (
+              <p className="df-note df-account-blocked">Transfer or delete the Workspaces above first.</p>
+            ) : (
+              <form
+                className="df-account-confirm"
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!accountDeletionConfirmed(confirmation)) {
+                    setPhraseError(`Type ${page.confirmPhrase} to confirm.`);
+                    phraseField.current?.focus();
+                    return;
+                  }
+                  start.mutate();
+                }}
+              >
+                <label className="df-account-confirm-label" htmlFor="v2-account-confirm">
+                  Type <span className="df-mono">{page.confirmPhrase}</span> to confirm
+                </label>
+                <Input
+                  id="v2-account-confirm"
+                  ref={phraseField}
+                  value={confirmation}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-invalid={phraseError ? true : undefined}
+                  aria-describedby={phraseError ? "v2-account-confirm-error" : undefined}
+                  data-motion={CONFIRM_MOTION}
+                  data-testid="v2-account-confirm"
+                  onChange={(event) => {
+                    setConfirmation(event.target.value);
+                    setPhraseError(null);
+                  }}
+                />
+                {phraseError ? (
+                  <p id="v2-account-confirm-error" className="df-refusal df-flush">
+                    {phraseError}
+                  </p>
+                ) : null}
+                <Button variant="destructive" type="submit" data-testid="v2-account-start" disabled={start.isPending} className="df-btn">
+                  {page.actionLabel}
+                </Button>
+              </form>
+            )}
+          </section>
+        </>
+      )}
     </div>
   );
 }
@@ -259,8 +289,11 @@ function OwnedWorkspaceCard({
   onDone: () => Promise<void>;
 }) {
   const members = row.members ?? [];
-  const [successorId, setSuccessorId] = useState(members[0]?.userId ?? "");
+  const [successorId, setSuccessorId] = useState("");
   const [confirmName, setConfirmName] = useState("");
+  const [nameError, setNameError] = useState<string | null>(null);
+  const nameField = useRef<HTMLInputElement>(null);
+  const successor = members.find((member) => member.userId === successorId);
 
   function refuse(error: Error) {
     if (!isStandingRefusal(error)) return notify.error(error);
@@ -278,7 +311,7 @@ function OwnedWorkspaceCard({
   });
 
   const remove = useMutation({
-    mutationFn: () => apiRequest("DELETE", workspacePath(row.workspaceId), { confirmName }),
+    mutationFn: () => apiRequest("DELETE", workspacePath(row.workspaceId), { confirmName: confirmName.trim() }),
     onSuccess: async () => {
       onRefusal(null);
       await onDone();
@@ -291,7 +324,6 @@ function OwnedWorkspaceCard({
     <div className="df-account-workspace" data-testid={`v2-account-workspace-${row.workspaceId}`}>
       <div className="df-account-workspace-head">
         <span className="df-row-title">{row.workspaceName}</span>
-        <span className="df-mono df-account-workspace-count">{row.otherActiveMembers}</span>
       </div>
       <p className="df-card-sub">{row.note}</p>
 
@@ -300,29 +332,73 @@ function OwnedWorkspaceCard({
           <V2FilterSelect
             label="New owner"
             ariaLabel={`New Owner for ${row.workspaceName}`}
-            value={successorId}
-            onChange={setSuccessorId}
+            value={successorId || V2_SELECT_NONE}
+            onChange={(next) => setSuccessorId(next === V2_SELECT_NONE ? "" : next)}
             testId={`v2-account-successor-${row.workspaceId}`}
-            options={members.map((member) => ({ value: member.userId, label: member.name }))}
+            options={[
+              { value: V2_SELECT_NONE, label: "Choose a Member" },
+              ...members.map((member) => ({ value: member.userId, label: member.name })),
+            ]}
           />
-          <Button variant="default" type="button" data-testid={`v2-account-transfer-${row.workspaceId}`} disabled={!successorId || transfer.isPending} onClick={() => transfer.mutate()} className="df-btn">
-            {row.choiceLabel}
-          </Button>
+          <DestructiveConfirm
+            tone="neutral"
+            label={row.choiceLabel}
+            title={`Transfer ${row.workspaceName} to ${successor?.name ?? "this Member"}?`}
+            consequence={`${successor?.name ?? "This Member"} becomes the Owner. You become an Administrator, and only ${successor?.name ?? "this Member"} can hand it back.`}
+            confirmLabel={transfer.isPending ? "Transferring…" : "Transfer ownership"}
+            keepLabel="Keep ownership"
+            pending={transfer.isPending}
+            disabled={!successorId}
+            testId={`v2-account-transfer-${row.workspaceId}`}
+            onConfirm={() => transfer.mutate()}
+          />
+          {!successorId ? <p className="df-note">Choose the new Owner first.</p> : null}
         </div>
       ) : (
-        <div className="df-account-workspace-action">
-          <input
-            value={confirmName}
-            autoComplete="off"
-            placeholder={row.workspaceName}
-            aria-label={`Type ${row.workspaceName} to confirm`}
-            data-motion={CONFIRM_MOTION}
-            data-testid={`v2-account-confirm-name-${row.workspaceId}`}
-            onChange={(event) => setConfirmName(event.target.value)}
-          />
-          <Button variant="default" type="button" data-testid={`v2-account-delete-${row.workspaceId}`} disabled={confirmName !== row.workspaceName || remove.isPending} onClick={() => remove.mutate()} className="df-btn">
-            {row.choiceLabel}
-          </Button>
+        <div className="df-account-field">
+          <label className="df-account-confirm-label" htmlFor={`v2-account-confirm-name-${row.workspaceId}`}>
+            Type <span className="df-mono">{row.workspaceName}</span> to confirm
+          </label>
+          {/* The label sits above the row, so the button lines up with the field. */}
+          <div className="df-account-workspace-action">
+            <Input
+              id={`v2-account-confirm-name-${row.workspaceId}`}
+              ref={nameField}
+              value={confirmName}
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={nameError ? true : undefined}
+              aria-describedby={nameError ? `v2-account-confirm-name-error-${row.workspaceId}` : undefined}
+              data-motion={CONFIRM_MOTION}
+              data-testid={`v2-account-confirm-name-${row.workspaceId}`}
+              onChange={(event) => {
+                setConfirmName(event.target.value);
+                setNameError(null);
+              }}
+            />
+            <Button
+              variant="destructive"
+              type="button"
+              data-testid={`v2-account-delete-${row.workspaceId}`}
+              disabled={remove.isPending}
+              onClick={() => {
+                if (confirmName.trim() !== row.workspaceName) {
+                  setNameError(`Type ${row.workspaceName} exactly as shown to delete it.`);
+                  nameField.current?.focus();
+                  return;
+                }
+                remove.mutate();
+              }}
+              className="df-btn"
+            >
+              {row.choiceLabel}
+            </Button>
+          </div>
+          {nameError ? (
+            <p id={`v2-account-confirm-name-error-${row.workspaceId}`} className="df-refusal df-flush">
+              {nameError}
+            </p>
+          ) : null}
         </div>
       )}
     </div>

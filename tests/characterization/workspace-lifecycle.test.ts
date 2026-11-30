@@ -11,6 +11,7 @@ import {
   workspaceRoles,
   workspaces,
 } from "../../shared/schema";
+import { FakeIdentityProvider } from "../fakes/identityProvider";
 import { makeApp } from "../helpers/app";
 import { newAgent, promoteToAdmin, registerPlatformStaff, registerUser, setWorkspaceRole } from "../helpers/auth";
 import { resetDb, ownerDb } from "../helpers/db";
@@ -318,7 +319,7 @@ describe("the precondition holds for the whole window (#217, Flow 10)", () => {
       "../../server/modules/workspace/accountDeletion"
     );
     const due = new Date(new Date(started.body.completesAt).getTime() + 1000);
-    expect(await completeDueAccountDeletions(due)).toBe(0);
+    expect(await completeDueAccountDeletions(due, { identity: new FakeIdentityProvider() })).toBe(0);
 
     const [row] = await ownerDb.select().from(users).where(eq(users.id, leaving.id));
     expect(row.email).toBe(leaving.email);
@@ -349,13 +350,20 @@ describe("erasure completes without purging another controller's records (#217, 
       "../../server/modules/workspace/accountDeletion"
     );
 
-    const early = await completeDueAccountDeletions(new Date(started.body.requestedAt));
+    const identity = new FakeIdentityProvider();
+    const [before] = await ownerDb.select().from(users).where(eq(users.id, leaving.id));
+    expect(before.identityProviderSubjectId).not.toBeNull();
+
+    const early = await completeDueAccountDeletions(new Date(started.body.requestedAt), { identity });
     expect(early).toBe(0);
+    expect(identity.deletedSubjects).toEqual([]);
 
     const due = new Date(new Date(started.body.completesAt).getTime() + 1000);
-    expect(await completeDueAccountDeletions(due)).toBe(1);
+    expect(await completeDueAccountDeletions(due, { identity })).toBe(1);
     // Idempotent: a second pass over the same window completes nothing.
-    expect(await completeDueAccountDeletions(due)).toBe(0);
+    expect(await completeDueAccountDeletions(due, { identity })).toBe(0);
+    // The sign-in account goes with the DocuFlow identity, once (F130).
+    expect(identity.deletedSubjects).toEqual([before.identityProviderSubjectId]);
 
     const [row] = await ownerDb.select().from(users).where(eq(users.id, leaving.id));
     expect(row.email).not.toBe(leaving.email);
@@ -387,6 +395,57 @@ describe("erasure completes without purging another controller's records (#217, 
     expect(told[0].message).toMatch(/account/i);
   });
 
+  it("leaves the request pending and the User untouched when the provider fails, then completes on retry (F130)", async () => {
+    const app = await makeApp();
+    const leaving = await registerUser(app, { firstName: "Sam" });
+    const owner = await registerUser(app, { firstName: "Dana" });
+    await setWorkspaceRole(owner.id, "owner");
+    const started = await leaving.agent.post("/api/account/deletion");
+    expect(started.status).toBe(201);
+
+    const { completeDueAccountDeletions } = await import(
+      "../../server/modules/workspace/accountDeletion"
+    );
+    const identity = new FakeIdentityProvider();
+    identity.failDeletes = true;
+    const due = new Date(new Date(started.body.completesAt).getTime() + 1000);
+    expect(await completeDueAccountDeletions(due, { identity })).toBe(0);
+
+    const [kept] = await ownerDb.select().from(users).where(eq(users.id, leaving.id));
+    expect(kept.email).toBe(leaving.email);
+    expect(kept.identityProviderSubjectId).not.toBeNull();
+    const [pending] = await ownerDb
+      .select()
+      .from(accountDeletions)
+      .where(eq(accountDeletions.userId, leaving.id));
+    expect(pending.status).toBe("pending");
+
+    identity.failDeletes = false;
+    expect(await completeDueAccountDeletions(due, { identity })).toBe(1);
+    expect(identity.deletedSubjects).toEqual([kept.identityProviderSubjectId]);
+  });
+
+  it("completes without calling the provider for a User who was never linked (F130)", async () => {
+    const app = await makeApp();
+    const leaving = await registerUser(app, { firstName: "Sam" });
+    const owner = await registerUser(app, { firstName: "Dana" });
+    await setWorkspaceRole(owner.id, "owner");
+    const started = await leaving.agent.post("/api/account/deletion");
+    expect(started.status).toBe(201);
+    await ownerDb
+      .update(users)
+      .set({ identityProviderSubjectId: null })
+      .where(eq(users.id, leaving.id));
+
+    const { completeDueAccountDeletions } = await import(
+      "../../server/modules/workspace/accountDeletion"
+    );
+    const identity = new FakeIdentityProvider();
+    const due = new Date(new Date(started.body.completesAt).getTime() + 1000);
+    expect(await completeDueAccountDeletions(due, { identity })).toBe(1);
+    expect(identity.deletedSubjects).toEqual([]);
+  });
+
   it("tells only the Workspaces the User still belonged to", async () => {
     const app = await makeApp();
     const leaving = await registerUser(app, { firstName: "Sam" });
@@ -410,7 +469,7 @@ describe("erasure completes without purging another controller's records (#217, 
       "../../server/modules/workspace/accountDeletion"
     );
     const due = new Date(new Date(started.body.completesAt).getTime() + 1000);
-    expect(await completeDueAccountDeletions(due)).toBe(1);
+    expect(await completeDueAccountDeletions(due, { identity: new FakeIdentityProvider() })).toBe(1);
 
     const told = await ownerDb
       .select({ userId: notifications.userId, workspaceId: notifications.workspaceId })

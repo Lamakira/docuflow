@@ -7524,19 +7524,14 @@ a.df-dossier-client-link:hover {
   color: var(--df-muted-ink);
 }
 
-.df-account-kicker {
-  font-size: var(--df-text-1);
-  color: var(--df-muted-ink);
-}
-
 /* Under the card head, aligned with its title rather than flush on its rule,
-   and as wide as the card so the copy does not leave it half empty. */
+   and held to a reading width, as `.df-danger-copy` is. */
 .df-account-precondition,
 .df-account-survives .df-card-sub,
 .df-account-grace .df-card-sub {
   margin: 0;
   padding: var(--df-space-3) var(--df-space-4) 0;
-  max-width: none;
+  max-width: 68ch;
 }
 
 .df-account-survives .df-card-sub {
@@ -7581,7 +7576,7 @@ a.df-dossier-client-link:hover {
 
 .df-account-confirm-label {
   font-size: var(--df-text-2);
-  color: var(--df-muted-ink);
+  color: var(--df-archive-slate);
 }
 
 .df-account-confirm input,
@@ -7592,9 +7587,22 @@ a.df-dossier-client-link:hover {
   border-radius: var(--df-radius-2);
   padding: var(--df-space-2) var(--df-space-3);
   background: var(--df-card-white);
-  min-width: min(280px, 100%);
+  /* The shadcn Input is full width; a confirm field is as wide as what it asks for. */
+  width: min(320px, 100%);
   transition: none;
   animation: none;
+}
+
+.df-account-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--df-space-2);
+}
+
+/* The field and its button share one row under the label. */
+.df-account-field > .df-account-workspace-action {
+  align-self: stretch;
 }
 
 .df-account-workspace {
@@ -7607,11 +7615,6 @@ a.df-dossier-client-link:hover {
   align-items: baseline;
   justify-content: space-between;
   gap: var(--df-space-3);
-}
-
-.df-account-workspace-count {
-  font-size: var(--df-text-2);
-  color: var(--df-muted-ink);
 }
 
 .df-account-workspace .df-card-sub {

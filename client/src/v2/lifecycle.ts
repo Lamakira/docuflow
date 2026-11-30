@@ -141,7 +141,8 @@ export type AccountDeletionModel = {
   survives: string;
   grace: { active: boolean; copy: string; completesOn: string | null; cancelLabel: string };
   action: "blocked" | "start" | "cancel";
-  actionLabel: string;
+  /** Null while Workspaces block the deletion: nothing is offered then. */
+  actionLabel: string | null;
   confirmPhrase: string;
   canSubmit: boolean;
   /** Explanation, not delight. */
@@ -213,16 +214,12 @@ export function composeAccountDeletion(input: {
       copy: scheduled
         ? `Deletion completes on ${formatDeletionDate(
             scheduled.completesAt,
-          )}. You can cancel any time until then.`
-        : `Deletion does not happen at once. A ${input.state.gracePeriodDays}-day window opens first, and you can cancel it any time inside that window.`,
+          )}, with your sign-in. You can cancel any time until then.`
+        : `Deletion does not happen at once. A ${input.state.gracePeriodDays}-day window opens first, and you can cancel it any time inside that window. When it closes, your sign-in goes too: email, password and connected accounts.`,
       cancelLabel: "Cancel deletion",
     },
     action,
-    actionLabel: scheduled
-      ? "Cancel deletion"
-      : met
-        ? "Start deletion"
-        : "Transfer or delete your Workspaces first",
+    actionLabel: scheduled ? "Cancel deletion" : met ? "Start deletion" : null,
     confirmPhrase: ACCOUNT_DELETION_CONFIRM_PHRASE,
     canSubmit: action === "cancel" ? true : action === "start" && confirmed,
     motion: "none",

@@ -13,6 +13,7 @@ import {
   workspaces,
 } from "../../shared/schema";
 import { FakeBillingProvider } from "../fakes/billingProvider";
+import { FakeIdentityProvider } from "../fakes/identityProvider";
 import { makeApp } from "../helpers/app";
 import { loginDevice } from "../helpers/agent";
 import { createCrmProject, createTask, startTimer } from "../helpers/fixtures";
@@ -149,7 +150,7 @@ describe("account deletion under docuflow_app (#323)", () => {
 
     const { completeDueAccountDeletions } = await import("../../server/modules/workspace/accountDeletion");
     const later = new Date(Date.now() + 31 * 24 * 60 * 60 * 1000);
-    await expect(completeDueAccountDeletions(later)).resolves.toBe(1);
+    await expect(completeDueAccountDeletions(later, { identity: new FakeIdentityProvider() })).resolves.toBe(1);
 
     const rows = await membershipRows(leaver.id);
     expect(rows).toHaveLength(2);

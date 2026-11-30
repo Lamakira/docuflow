@@ -124,6 +124,11 @@ export interface IdentityProvider {
    * with — so it is asked for once, at registration, and never again.
    */
   findIdentityBySubjectId(providerSubjectId: string): Promise<ProviderIdentity | undefined>;
+  /**
+   * Delete the identity behind a subject id at the provider (account erasure,
+   * ADR-0015). An identity that is already gone resolves; any other failure throws.
+   */
+  deleteIdentity(providerSubjectId: string): Promise<void>;
 }
 
 /** bcrypt digest the IdentityProvider import accepts. The OIDC placeholder is not usable. */
@@ -168,6 +173,10 @@ export class UnconfiguredIdentityProvider implements IdentityProvider {
   }
 
   async findIdentityBySubjectId(): Promise<ProviderIdentity | undefined> {
+    this.closed();
+  }
+
+  async deleteIdentity(): Promise<void> {
     this.closed();
   }
 

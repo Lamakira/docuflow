@@ -15,6 +15,7 @@ import { enqueueDailyUpdateNudgeJobs } from "./dailyUpdateNudge";
 import { enqueueStaleTimerJobs } from "./staleTimer";
 import { enqueueBillingDriftJobs } from "./modules/billing/projectionJobs";
 import { enqueueTrialLifecycleJobs } from "./modules/billing/trialLifecycle";
+import { identityProvider } from "./modules/identity";
 import { completeDueAccountDeletions } from "./modules/workspace/accountDeletion";
 import type { JobsPort } from "./jobs";
 import { workspaceOfCause } from "./jobs";
@@ -138,7 +139,7 @@ export function createAccountErasureScheduler(
   options: CreateSchedulerOptions
 ): AccountErasureScheduler {
   return createLeaseElectedTick(options, ACCOUNT_ERASURE_LEASE, (at) =>
-    completeDueAccountDeletions(at)
+    completeDueAccountDeletions(at, { identity: identityProvider })
   );
 }
 
