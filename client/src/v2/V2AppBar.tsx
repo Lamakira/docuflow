@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { BellIcon, MenuIcon, SearchIcon, SparkleIcon } from "./icons";
+import { MenuIcon, SearchIcon, SparkleIcon } from "./icons";
 import { SearchOverlay } from "./V2CommandBar";
+import { V2NotificationsButton } from "./V2NotificationsButton";
 import { selectCommandPanel } from "./chrome";
 import { workspaceInitials, type V2CommandPanel } from "./presentation";
 
@@ -15,10 +15,6 @@ type V2AppBarProps = {
 export function V2AppBar({ workspaceName, panel, onPanel, onMenu }: V2AppBarProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const initials = workspaceInitials(workspaceName);
-  const { data: unread } = useQuery<{ count: number }>({
-    queryKey: ["/api/notifications/unread-count"],
-  });
-  const unreadCount = unread?.count ?? 0;
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -61,20 +57,17 @@ export function V2AppBar({ workspaceName, panel, onPanel, onMenu }: V2AppBarProp
           className="df-app-icon"
           data-testid="v2-ask"
           aria-label="Ask DocuFlow"
+          aria-expanded={panel === "ask"}
+          aria-haspopup="dialog"
           onClick={() => onPanel(selectCommandPanel(panel, "ask"))}
         >
           <SparkleIcon />
         </button>
-        <button
-          type="button"
-          className="df-app-icon"
-          data-testid="v2-notifications"
-          aria-label="Notifications"
-          onClick={() => onPanel(selectCommandPanel(panel, "notifications"))}
-        >
-          <BellIcon />
-          {unreadCount > 0 ? <span className="df-badge">{unreadCount > 99 ? "99+" : unreadCount}</span> : null}
-        </button>
+        <V2NotificationsButton
+          variant="app"
+          open={panel === "notifications"}
+          onToggle={() => onPanel(selectCommandPanel(panel, "notifications"))}
+        />
       </header>
       {searchOpen ? <SearchOverlay workspaceName={workspaceName} onClose={() => setSearchOpen(false)} /> : null}
     </>

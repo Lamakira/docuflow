@@ -14,12 +14,13 @@ import {
   type AskMessageInput,
   type DeliveryCategoryId,
 } from "./chrome";
-import { CloseIcon, SendIcon } from "./icons";
+import { SendIcon } from "./icons";
 import { motionForSurface } from "./motion";
 import { notify } from "./notify";
 import type { V2ChromeLayout, V2CommandPanel } from "./presentation";
 import { useV2Chrome } from "./V2Shell";
-import { V2CompactEmpty } from "./V2EmptyState";
+import { V2CompactEmpty, V2LoadFailed } from "./V2EmptyState";
+import { useHeld } from "./useHeld";
 
 const ASK_COMPOSER_MOTION = motionForSurface("ask-composer").enterExit;
 const NOTICE_MOTION = motionForSurface("notification-inbox").enterExit;
@@ -37,19 +38,21 @@ export function V2ContextPanel({
   const sheet = surface === "sheet";
   const ask = composeAsk({ messages: [] });
   const title = panel === "ask" ? ask.title : "Notifications";
-  const kicker = panel === "ask" ? ask.kicker : "Inbox";
 
   return (
     <aside
-      className={sheet ? "df-context-sheet-body" : "df-panel"}
+      className="df-context-sheet-body"
+      tabIndex={-1}
       data-testid={sheet ? `v2-sheet-${panel}` : `v2-panel-${panel}`}
       aria-label={title}
     >
       <header className="df-panel-head">
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="df-mono" style={{ fontSize: 10, color: "var(--df-archive-slate)" }}>
-            {kicker}
-          </div>
+          {panel === "ask" ? (
+            <div className="df-mono" style={{ fontSize: 10, color: "var(--df-archive-slate)" }}>
+              {ask.kicker}
+            </div>
+          ) : null}
           <div
             style={{
               fontFamily: "var(--df-font-display)",
@@ -60,16 +63,6 @@ export function V2ContextPanel({
             {title}
           </div>
         </div>
-        {sheet ? null : (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close panel"
-            className="df-panel-close"
-          >
-            <CloseIcon />
-          </button>
-        )}
       </header>
       {panel === "ask" ? (
         <AskBody />
@@ -183,9 +176,20 @@ function NotificationsBody({ onClose }: { onClose: () => void }) {
   const workspaceId = memberships?.activeWorkspaceId ?? "workspace";
   const workspaceName =
     memberships?.memberships.find((row) => row.workspaceId === workspaceId)?.workspaceName ?? "Workspace";
-  const { data: notifications = [] } = useQuery<NotificationWithDetails[]>({
+  const {
+    data: notifications = [],
+    isPending,
+    isError,
+    refetch,
+  } = useQuery<NotificationWithDetails[]>({
     queryKey: ["/api/notifications"],
+    refetchOnMount: "always",
   });
+  const waiting = useHeld(isPending, 250);
+  // Opening the panel refreshes the bell's count too.
+  useEffect(() => {
+    queryClient.invalidateQueries({ queryKey: ["/api/notifications/unread-count"] });
+  }, []);
   const { data: deliveryPreference } = useQuery<{
     emailByCategory: Partial<Record<DeliveryCategoryId, boolean>>;
   }>({
@@ -246,7 +250,11 @@ function NotificationsBody({ onClose }: { onClose: () => void }) {
   return (
     <>
       <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
-        {model.rows.length === 0 ? (
+        {isPending ? (
+          waiting ? <p className="df-note">Loading notifications…</p> : null
+        ) : isError ? (
+          <V2LoadFailed title="Notifications could not be loaded" onRetry={() => void refetch()} />
+        ) : model.rows.length === 0 ? (
           <V2CompactEmpty>{model.emptyCopy}</V2CompactEmpty>
         ) : (
           model.rows.map((row) => (
@@ -262,10 +270,18 @@ function NotificationsBody({ onClose }: { onClose: () => void }) {
                 onClose();
               }}
             >
-              <span className="df-mono" style={{ fontSize: 10, color: "var(--df-archive-slate)" }}>
-                {row.kind}
+              <span className="df-notice-kind">
+                {row.unread ? (
+                  <>
+                    <span className="df-notice-dot" aria-hidden="true" />
+                    <span className="df-sr-only">Unread</span>
+                  </>
+                ) : null}
+                <span className="df-mono" style={{ fontSize: 10, color: "var(--df-archive-slate)" }}>
+                  {row.kind}
+                </span>
               </span>
-              <span style={{ fontWeight: 500, fontSize: 13 }}>{row.title}</span>
+              <span className="df-notice-title" style={{ fontSize: 13 }}>{row.title}</span>
               <span className="df-mono" style={{ fontSize: 10.5, color: "var(--df-archive-slate)" }}>
                 {row.when}
                 {row.origin ? ` · ${row.origin}` : ""}

@@ -703,24 +703,29 @@
   cursor: pointer;
 }
 
-.df-badge {
+.df-v2 button .df-count-badge {
   position: absolute;
   top: -6px;
   right: -6px;
-  min-width: 16px;
-  height: 16px;
-  border-radius: 50%;
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--df-space-1);
+  border-radius: 999px;
+  border: 2px solid var(--df-card-white);
   background: var(--df-case-ink);
   color: var(--df-on-ink);
   font-family: var(--df-font-data);
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   font-size: var(--df-text-1);
-  display: flex;
+  line-height: 1;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 2px solid var(--df-card-white);
-  padding: 0 var(--df-space-1);
+  box-shadow: none;
+  pointer-events: none;
+  transition: none;
 }
 
 .df-page {
@@ -4491,6 +4496,58 @@ button.df-activity-row {
   font-family: var(--df-font-ui);
 }
 
+.df-v2.df-context-drawer {
+  padding: 0;
+  gap: 0;
+  width: 380px;
+  max-width: calc(100vw - 48px);
+  height: 100%;
+  background: var(--df-card-white);
+  border-left: 1px solid var(--df-divider);
+  box-shadow: -8px 0 24px rgba(15, 21, 36, 0.10);
+  font-family: var(--df-font-ui);
+}
+
+.df-v2 .df-sheet-close {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  top: 12px;
+  right: 12px;
+  border-radius: var(--df-radius-2);
+  color: var(--df-archive-slate);
+  opacity: 1;
+}
+
+.df-v2 .df-sheet-close:hover {
+  color: var(--df-case-ink);
+}
+
+/* The v2 focus ring, restated: shadcn's `focus:outline-none` ties with `.df-v2 :focus-visible`. */
+.df-v2 .df-sheet-close:focus-visible {
+  outline: 2px solid var(--df-amber);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--df-case-ink);
+}
+
+/* Both context sheets: the shadcn defaults (500ms in, 300ms out, ease-in-out) are too slow. */
+.df-v2:is(.df-context-drawer, .df-context-sheet)[data-state="open"] {
+  animation-duration: var(--duration-ui);
+  animation-timing-function: var(--ease-out);
+}
+
+.df-v2:is(.df-context-drawer, .df-context-sheet)[data-state="closed"] {
+  animation-duration: 140ms;
+  animation-timing-function: var(--ease-out);
+}
+
+/* Focused on open so the inbox, not a control inside it, takes focus; it is not a control itself. */
+.df-context-sheet-body:focus {
+  outline: none;
+}
+
 .df-context-sheet-body {
   display: flex;
   flex-direction: column;
@@ -5394,6 +5451,28 @@ button.df-activity-row {
   border-bottom: 1px solid var(--df-divider-light);
   color: inherit;
   text-decoration: none;
+}
+
+.df-notice-kind {
+  display: flex;
+  align-items: center;
+  gap: var(--df-space-2);
+}
+
+.df-notice-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--df-case-ink);
+  flex: none;
+}
+
+.df-notice-title {
+  font-weight: 500;
+}
+
+.df-notice-row[data-unread="true"] .df-notice-title {
+  font-weight: 600;
 }
 
 .df-notice-row[data-unread="true"] {
@@ -6875,6 +6954,13 @@ a.df-dossier-client-link:hover {
     box-shadow: none;
   }
 
+  .df-v2:is(.df-context-drawer, .df-context-sheet)[data-state] {
+    --tw-enter-translate-x: 0;
+    --tw-exit-translate-x: 0;
+    --tw-enter-translate-y: 0;
+    --tw-exit-translate-y: 0;
+  }
+
   .df-workspace-content {
     transform: none;
     transition: opacity var(--duration-ui) var(--ease-out);
@@ -7757,6 +7843,7 @@ a.df-dossier-client-link:hover {
 
 .df-context-sheet-body > .df-panel-head {
   padding: var(--df-space-3) var(--df-space-4) var(--df-space-3);
+  padding-inline-end: 56px;
 }
 
 .df-panel-close {
