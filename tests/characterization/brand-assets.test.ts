@@ -48,8 +48,11 @@ function shapes(svg: string): string[] {
 describe("brand mark: the d and the dot (#326)", () => {
   it("pins the icon links and theme colour in client/index.html", () => {
     const html = read("client/index.html");
-    expect(html).toContain('<link rel="icon" href="/favicon.ico" sizes="any" />');
-    expect(html).toContain('<link rel="icon" type="image/svg+xml" href="/favicon.svg" />');
+    // The ?v= query makes browsers drop an icon cached under the same path
+    // before the d-and-dot mark: Chrome flashed the old one on every page
+    // change. Bump it whenever the favicon files change.
+    expect(html).toContain('<link rel="icon" href="/favicon.ico?v=2" sizes="any" />');
+    expect(html).toContain('<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" />');
     expect(html).toContain('<link rel="apple-touch-icon" href="/apple-touch-icon.png" />');
     expect(html).toContain('<link rel="manifest" href="/site.webmanifest" />');
     expect(html).toContain('<meta name="theme-color" content="#0F1524" />');
