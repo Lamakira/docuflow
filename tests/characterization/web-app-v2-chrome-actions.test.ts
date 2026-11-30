@@ -11,6 +11,7 @@ import {
   selectCommandPanel,
   timerChipCommands,
 } from "../../client/src/v2/chrome";
+import { folderTrail } from "../../client/src/v2/library";
 import { motionForSurface } from "../../client/src/v2/motion";
 import { timerChipModel } from "../../client/src/v2/presentation";
 
@@ -39,60 +40,70 @@ describe("v2 chrome actions (#184)", () => {
     expect(rule(".df-search-hits")).toMatch(/animation:\s*none/);
   });
 
-  it("returns Active Workspace search hits and hides restricted Documents without inventing a restricted count", () => {
+  it("groups what the search route sent in a fixed kind order, every hit linking where the server said (F125)", () => {
+    const hit = (id: string, title: string, href: string, meta: string | null = null) => ({ id, title, meta, href });
     const model = composeSearch({
-      query: "ledger",
-      searchHits: [
-        { type: "project", id: "prj-1", title: "Harbour Rebuild" },
-        { type: "document", id: "doc-legacy", title: "Runbook", projectName: "Harbour Rebuild" },
-      ],
-      workspaceDocuments: [
-        { id: "doc-open", name: "Leave policy", access: "workspace", folderName: "Policies" },
-        { id: "doc-hidden", name: "Payroll bands", access: "restricted", folderName: "Policies" },
-      ],
-      folders: [{ id: "fld-1", name: "Ledger folder" }],
+      query: " ledger ",
+      response: {
+        groups: [
+          { kind: "folder", hits: [hit("fld-1", "Ledger folder", "/documents?in=fld-1")] },
+          { kind: "client", hits: [hit("cli-1", "Ledger Co", "/clients/cli-1", "Ledger Co Ltd")] },
+          { kind: "project", hits: [hit("prj-1", "Ledger migration", "/projects/prj-1", "Caldera")] },
+          { kind: "workspace-document", hits: [hit("doc-open", "Ledger policy", "/documents/doc-open", "Policies")] },
+          { kind: "task", hits: [hit("tsk-1", "Ledger import", "/projects/prj-1/tasks", "Ledger migration")] },
+          { kind: "opportunity", hits: [hit("opp-1", "Ledger renewal", "/opportunities/opp-1", "")] },
+          { kind: "document", hits: [hit("pd-1", "Ledger runbook", "/document/pd-1", "Ledger migration")] },
+          { kind: "task", hits: [] },
+        ],
+      },
     });
 
-    const titles = model.rows.map((row) => row.title);
-    expect(titles).toContain("Harbour Rebuild");
-    expect(titles).toContain("Runbook");
-    expect(titles).toContain("Leave policy");
-    expect(titles).toContain("Ledger folder");
-    expect(titles).not.toContain("Payroll bands");
-    expect(model.footer).toBeNull();
-    expect(JSON.stringify(model).toLowerCase()).not.toContain("restricted items hidden");
-    expect(model.rows.find((row) => row.title === "Leave policy")?.href).toBe("/documents/doc-open");
-    expect(model.rows.find((row) => row.title === "Harbour Rebuild")?.href).toBe("/projects/prj-1");
+    expect(model.groups.map((group) => group.heading)).toEqual([
+      "Projects",
+      "Opportunities",
+      "Clients",
+      "Tasks",
+      "Project Documentation",
+      "Workspace Documents",
+      "Folders",
+    ]);
+    expect(model.groups.flatMap((group) => group.rows.map((row) => row.href))).toEqual([
+      "/projects/prj-1",
+      "/opportunities/opp-1",
+      "/clients/cli-1",
+      "/projects/prj-1/tasks",
+      "/document/pd-1",
+      "/documents/doc-open",
+      "/documents?in=fld-1",
+    ]);
+    expect(model.groups[0].rows[0]).toEqual({
+      id: "project-prj-1",
+      title: "Ledger migration",
+      meta: "Caldera",
+      href: "/projects/prj-1",
+    });
+    // An empty meta is no meta.
+    expect(model.groups[1].rows[0].meta).toBeNull();
+    expect(model.count).toBe(7);
+    expect(model.announcement).toBe("7 results");
+    expect(model.noHits).toBeNull();
   });
 
-  it("states access filtering only when the BFF provides that fact", () => {
-    const silent = composeSearch({
-      query: "policy",
-      searchHits: [],
-      workspaceDocuments: [{ id: "doc-open", name: "Leave policy", access: "workspace" }],
-      folders: [],
-    });
-    expect(silent.footer).toBeNull();
+  it("says nothing for an empty query, and names the query that found nothing", () => {
+    const empty = composeSearch({ query: "  ", response: { groups: [] } });
+    expect(empty).toEqual({ groups: [], count: 0, announcement: "", noHits: null });
+    expect(composeSearch({ query: "ledger", response: undefined }).noHits).toBeNull();
 
-    const withFact = composeSearch({
-      query: "policy",
-      searchHits: [],
-      workspaceDocuments: [{ id: "doc-open", name: "Leave policy", access: "workspace" }],
-      folders: [],
-      accessFact: { filteredByAccess: true },
-    });
-    expect(withFact.footer).toBe("Results filtered by your access");
-    expect(withFact.footer).not.toMatch(/\d/);
+    const none = composeSearch({ query: "caldera ", response: { groups: [] } });
+    expect(none.groups).toEqual([]);
+    expect(none.noHits).toBe("Nothing matches “caldera”");
+    expect(none.announcement).toBe("Nothing matches “caldera”");
 
-    const withCount = composeSearch({
-      query: "policy",
-      searchHits: [],
-      workspaceDocuments: [],
-      folders: [],
-      accessFact: { filteredByAccess: true, restrictedHidden: 3 },
+    const one = composeSearch({
+      query: "caldera",
+      response: { groups: [{ kind: "client", hits: [{ id: "c", title: "Caldera", meta: null, href: "/clients/c" }] }] },
     });
-    expect(withCount.footer).toContain("Results filtered by your access");
-    expect(withCount.footer).toContain("3");
+    expect(one.announcement).toBe("1 result");
   });
 
   it("maps Timer chip start / pause / resume / stop and keeps one amber while running", () => {
@@ -260,5 +271,71 @@ describe("the command bar search shrinks with the window", () => {
     expect(commandBar).toContain('<span className="df-search-label">Search {workspaceName}</span>');
     // A cut label still leaves the button its whole name.
     expect(commandBar).toContain("aria-label={`Search ${workspaceName}`}");
+  });
+
+  // F128: a label that cannot keep a readable length goes, rather than reading `S…`.
+  it("drops a label too short to read, keeping the icon and the keycap", () => {
+    expect(commandBar).toContain('<span className="df-search-fit">');
+    expect(rule(".df-search-fit")).toMatch(/flex-wrap:\s*wrap/);
+    expect(rule(".df-search-fit")).toMatch(/overflow:\s*hidden/);
+    expect(rule(".df-search-fit::before")).toMatch(/width:\s*0/);
+    expect(rule(".df-search-fit::before")).toMatch(/height:\s*100%/);
+    expect(rule(".df-search-label")).toMatch(/min-width:\s*6em/);
+  });
+});
+
+describe("the search overlay (F126-F128)", () => {
+  const commandBar = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), "../../client/src/v2/V2CommandBar.tsx"),
+    "utf8",
+  );
+
+  it("sends one request, after a pause, and reports a failed one as an error", () => {
+    expect(commandBar.match(/\bfetch\(/g)).toHaveLength(1);
+    expect(commandBar).toContain("/api/workspace-search?q=");
+    expect(commandBar).not.toContain("/api/crm/projects");
+    expect(commandBar).not.toContain("/api/company-documents/search");
+    expect(commandBar).toContain('if (!res.ok) throw new Error("Search failed")');
+    expect(commandBar).toMatch(/SEARCH_PAUSE_MS = 200/);
+    expect(commandBar).toContain("useSettled(trimmed, SEARCH_PAUSE_MS)");
+    expect(commandBar).toContain("placeholderData: keepPreviousData");
+  });
+
+  it("tells waiting, failed and empty apart, and announces the count", () => {
+    expect(commandBar).toMatch(/SEARCHING_DELAY_MS = 250/);
+    expect(commandBar).toContain("Searching…");
+    expect(commandBar).toContain('<V2LoadFailed title="Search failed" onRetry={() => void refetch()} />');
+    expect(commandBar).toContain("<V2EmptyLine>{model.noHits}</V2EmptyLine>");
+    expect(commandBar).toContain("<V2EmptyLine>{SEARCH_HINT}</V2EmptyLine>");
+    expect(commandBar).not.toContain("No results");
+    expect(commandBar).toMatch(/aria-live="polite"[^>]*>\s*\{announcement\}/);
+    expect(commandBar).toContain("<CommandGroup key={group.kind} heading={group.heading}>");
+    // The kind is the group's heading now, not a monospace column.
+    expect(commandBar).not.toContain("df-mono");
+  });
+
+  it("hands focus back to where search was opened", () => {
+    expect(commandBar).toContain("onCloseAutoFocus={(event) => {");
+    expect(commandBar).toContain("opener.focus()");
+    expect(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../client/src/components/ui/command.tsx"), "utf8")).toContain(
+      "onCloseAutoFocus={onCloseAutoFocus}",
+    );
+  });
+
+  it("opens a Folder hit on the Folder, its ancestors expanded", () => {
+    const folders = [
+      { id: "root", parentId: null },
+      { id: "mid", parentId: "root" },
+      { id: "leaf", parentId: "mid" },
+      { id: "loop-a", parentId: "loop-b" },
+      { id: "loop-b", parentId: "loop-a" },
+    ];
+    expect(folderTrail(folders, "leaf")).toEqual(["root", "mid", "leaf"]);
+    expect(folderTrail(folders, "root")).toEqual(["root"]);
+    expect(folderTrail(folders, "gone")).toEqual([]);
+    expect(folderTrail(folders, "loop-a")).toEqual(["loop-b", "loop-a"]);
+    const documents = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../client/src/v2/V2Documents.tsx"), "utf8");
+    expect(documents).toContain('new URLSearchParams(search).get("in")');
+    expect(documents).toContain("folderTrail(registerFolders, openFolderId)");
   });
 });

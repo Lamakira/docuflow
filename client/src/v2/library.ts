@@ -206,6 +206,21 @@ export function projectDocumentHref(id: string): string {
   return `/document/${id}`;
 }
 
+/**
+ * The Folders to open so `folderId` shows: its ancestors from the root, then
+ * itself. Empty for a Folder the register does not hold; a parent loop stops.
+ */
+export function folderTrail(folders: Array<Pick<LibraryFolder, "id" | "parentId">>, folderId: string): string[] {
+  const byId = new Map(folders.map((folder) => [folder.id, folder]));
+  const trail: string[] = [];
+  let current = byId.get(folderId);
+  while (current && !trail.includes(current.id)) {
+    trail.unshift(current.id);
+    current = current.parentId ? byId.get(current.parentId) : undefined;
+  }
+  return trail;
+}
+
 export function composeLibrary(input: LibraryInput): LibraryModel {
   const subhead = librarySubhead(input.workspaceName);
   if (input.capabilityMiss) {

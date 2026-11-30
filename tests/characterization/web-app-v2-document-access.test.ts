@@ -260,17 +260,21 @@ describe("Manage access (#278)", () => {
 });
 
 describe("search and Ask honour what the server checked (#278)", () => {
-  it("lists a Restricted Document the search route stamped, and still drops an unchecked one", () => {
+  // Since F127 the search route decides (server/modules/workspaceSearch.ts, tested
+  // in workspace-search.test.ts); the overlay lists what it sent.
+  it("lists a Restricted Document the search route stamped, and the route drops an unchecked one", () => {
     const search = composeSearch({
       query: "ledger",
-      searchHits: [],
-      folders: [],
-      workspaceDocuments: [
-        { id: "checked", name: "Salary ledger", access: "restricted", effectiveAccess: "restricted" },
-        { id: "raw", name: "Old ledger", access: "restricted" },
-      ],
+      response: {
+        groups: [
+          { kind: "workspace-document", hits: [{ id: "checked", title: "Salary ledger", meta: null, href: "/documents/checked" }] },
+        ],
+      },
     });
-    expect(search.rows.map((row) => row.id)).toEqual(["document-checked"]);
+    expect(search.groups.flatMap((group) => group.rows.map((row) => row.id))).toEqual(["workspace-document-checked"]);
+    const route = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../server/modules/workspaceSearch.ts"), "utf8");
+    expect(route).toContain(".filter((document) => canSeeDocument(graph, viewer, document))");
+    expect(route).toContain(".filter(isReadableDocument)");
   });
 
   it("cites a Restricted Document only when the chat route stamped it", () => {

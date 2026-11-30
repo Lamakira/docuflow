@@ -2621,3 +2621,68 @@ every customer the addresses of all DocuFlow staff.
   the list stays open over the Task field and the filters until Escape.
 
 - **Proposal:** Enter picks the Project and closes the list, as a click does.
+
+## F125 - Search misses most of what people look for
+
+- **Status:** closed - fixed 2026-11-30
+- **Found:** 2026-11-30, the search review (seen unless marked)
+
+- `ledger` finds nothing while Ledger migration sits on Today behind the search; `Auditor`
+  finds Auditor sign-off pack and `auditor` does not. Every match is case-sensitive (`like`
+  in `PostgresStorage.search` and `searchCompanyDocuments`, from code).
+- What is searched (from code): Project Documentation titles, Workspace Document names and
+  file names, folder names, and the old documentation projects the reader owns. `Caldera`, a
+  Client, finds nothing: Clients, Opportunities, Projects, Tasks and people are not searched.
+
+- **Proposal:** match whatever the case; search Projects, Opportunities, Clients and Tasks
+  beside the documents, as far as the reader may see them; group the results by kind.
+
+- **Fixed:** 2026-11-30. One endpoint, `GET /api/workspace-search`, matches whatever the case and returns Projects, Opportunities, Clients, Tasks, Project Documentation, Workspace Documents and Folders, grouped, at most 8 of each, each kept to what the reader may see (seen: `ledger` finds Ledger migration, `caldera` finds Caldera Health, `audit` finds Projects, Opportunities, a Task and a page). `/api/search` and the Workspace Documents search are case-insensitive too. Tests: a Member off a Project gets none of its hits, another Workspace never shows, `%` is literal.
+
+## F126 - A search that waits or fails says "No results"
+
+- **Status:** closed - fixed 2026-11-30
+- **Found:** 2026-11-30, the search review (from code)
+
+- While a search runs the list is blank; a failed request is read as empty, so the reader is
+  told `No results in this Workspace.` (`loadSearch` in `V2CommandBar.tsx`).
+- Each keystroke sends three requests, one of them every Project of the Workspace
+  (`/api/crm/projects?pageSize=500`), with no pause between keystrokes.
+
+- **Proposal:** a short pause before searching, one request, `Searching…` only past a
+  short delay, and a failed state with Try again.
+
+- **Fixed:** 2026-11-30. One request, 200 ms after the last keystroke; `Searching…` only past 250 ms; a failure is its own state, `Search failed` with Try again (seen while the server ran the old code); the last results stay while the next search runs.
+
+## F127 - The browser drops results the server allowed
+
+- **Status:** closed - fixed 2026-11-30
+- **Found:** 2026-11-30, the search review (seen; cause from code)
+
+- The server already keeps a Member to the Projects they may see. The browser then filters
+  the document results again, by Project name, against the 500 Projects it fetched. `doc
+  test`, a document of a documentation Project with no Opportunity record (`Folder 1`), is
+  returned by the server and hidden (seen: `No results`). Two Projects with one name would
+  pass each other's documents.
+
+- **Proposal:** show what the server returns; the access rule lives on the server only.
+
+- **Fixed:** 2026-11-30. The browser shows what the server returns and filters nothing again; the Projects fetch is gone.
+
+## F128 - Search polish
+
+- **Status:** closed - fixed 2026-11-30
+- **Found:** 2026-11-30, the search review (seen unless marked)
+
+- The top bar button reads `S…` at 1024 px.
+- Closing the search, by Escape or the close button, leaves focus on the page instead of the
+  button or the place it was opened from.
+- A folder result opens Workspace Documents at its root, not the folder (`href:
+  "/documents"` in `composeSearch`, from code).
+- The result count is not announced; the kind column is set in monospace.
+- Keyboard: arrows and Enter open a result (seen); on a phone the results fit (seen at 375 px).
+
+- **Proposal:** a button as wide as its label allows, then the icon and keycap only; focus
+  back where search was opened; folders open themselves; the count announced.
+
+- **Fixed:** 2026-11-30. The top bar shows the icon and `/` when the label does not fit (seen at 1024 px); focus goes back to the search button when it was opened from there (seen); a folder opens Workspace Documents on that folder, expanded (seen: Company handbook); the count is announced (`16 results`); the kind column gave way to grouped headings.

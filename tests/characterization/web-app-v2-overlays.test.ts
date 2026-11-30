@@ -310,7 +310,8 @@ describe("controls have hover, focus-visible, and disabled states (#249)", () =>
   it("anchors the command palette to the top of a phone viewport", () => {
     expect(tokensCss).toMatch(/@media \(max-width: 639px\)[\s\S]*?\.df-v2\.df-command-palette[\s\S]*?top:\s*12px/);
     // And says what it is waiting for, so it is a surface and not a stray field.
-    expect(source("client/src/v2/V2CommandBar.tsx")).toMatch(/Type to search/);
+    expect(source("client/src/v2/V2CommandBar.tsx")).toContain("<V2EmptyLine>{SEARCH_HINT}</V2EmptyLine>");
+    expect(source("client/src/v2/chrome.ts")).toContain('"Search Projects, Opportunities, Clients, Tasks and documents."');
   });
 
   it("points the keyboard at the dismissal, not at the destructive action", () => {

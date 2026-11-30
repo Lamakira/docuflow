@@ -27,18 +27,21 @@ const CommandDialog = ({
   overlayClassName,
   shouldFilter = true,
   title = "Command palette",
+  onCloseAutoFocus,
   ...props
 }: DialogProps & {
   className?: string
   overlayClassName?: string
   shouldFilter?: boolean
   title?: string
+  onCloseAutoFocus?: React.ComponentPropsWithoutRef<typeof DialogContent>["onCloseAutoFocus"]
 }) => {
   return (
     <Dialog {...props}>
       <DialogContent
         className={cn("overflow-hidden p-0 shadow-lg", className)}
         overlayClassName={overlayClassName}
+        onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogTitle className="sr-only">{title}</DialogTitle>
         <Command

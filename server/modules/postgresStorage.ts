@@ -136,7 +136,7 @@ import type { OptionRenameColumn } from "./clients-sales/persistence";
 
 import type { DocumentWriter, FileWriter, ProjectWriter } from "./writers";
 import { syncCompanyDocumentEmbeddingFolder } from "../embeddings";
-import type { CompanyDocumentSaveOptions, SaveOptions } from "./knowledge/persistence";
+import type { CompanyDocumentSaveOptions, SaveOptions, WorkspaceSearchRecords } from "./knowledge/persistence";
 import { DEFAULT_PROJECT_PAGES } from "./knowledge/defaultPages";
 import type { IStorage } from "./index";
 import {
@@ -189,7 +189,7 @@ import type {
 import { assertSeatAvailable } from "./billing/seats";
 import { setDailyUpdatesGrant } from "./workspace/membershipManagement";
 import type { ImportableUser } from "./identity/userImport";
-import { eq, ne, and, desc, like, or, isNull, isNotNull, sql, gt, gte, lt, lte, asc, count, max, notExists, inArray, ilike, getTableColumns, type AnyColumn, type SQL } from "drizzle-orm";
+import { eq, ne, and, desc, or, isNull, isNotNull, sql, gt, gte, lt, lte, asc, count, max, notExists, inArray, ilike, getTableColumns, type AnyColumn, type SQL } from "drizzle-orm";
 import type {
   CrmProjectListOptions,
   ProjectDocumentScope,
@@ -847,7 +847,7 @@ export class DatabaseStorage implements IStorage {
     const userProjects = await db
       .select()
       .from(projects)
-      .where(and(eq(projects.ownerId, userId), like(projects.name, searchPattern), inWorkspace(projects)));
+      .where(and(eq(projects.ownerId, userId), ilike(projects.name, searchPattern), inWorkspace(projects)));
 
     for (const project of userProjects) {
       results.push({
@@ -868,7 +868,7 @@ export class DatabaseStorage implements IStorage {
         .where(
           and(
             or(...projectIds.map((pid) => eq(documents.projectId, pid))),
-            like(documents.title, searchPattern)
+            ilike(documents.title, searchPattern)
           )
         )
         .limit(20);
@@ -884,6 +884,77 @@ export class DatabaseStorage implements IStorage {
     }
 
     return results.slice(0, 20);
+  }
+
+  async searchWorkspaceRecords(
+    userId: string,
+    needle: string,
+    scope: ProjectDocumentScope,
+    limit: number,
+  ): Promise<WorkspaceSearchRecords> {
+    const pattern = `%${needle}%`;
+    const visible = scope.visibleToUserId ? crmProjectVisibleTo(scope.visibleToUserId) : undefined;
+    const clientJoin = and(eq(crmClients.id, crmProjects.clientId), inWorkspace(crmClients));
+    // A crm_projects row has no name of its own: the v2 lists show its Project's.
+    const recordRows = (where: SQL | undefined) =>
+      db
+        .select({ id: crmProjects.id, title: projects.name, meta: crmClients.name })
+        .from(crmProjects)
+        .innerJoin(projects, and(eq(projects.id, crmProjects.projectId), inWorkspace(projects)))
+        .leftJoin(crmClients, clientJoin)
+        .where(and(inWorkspace(crmProjects), visible, ilike(projects.name, pattern), where))
+        .orderBy(asc(sql`lower(${projects.name})`), asc(crmProjects.id))
+        .limit(limit);
+
+    const [projectRows, opportunityRows, clientRows, taskRows, visibleProjects] = await Promise.all([
+      // Delivery work and documentation-only Projects, as Projects lists them.
+      recordRows(or(eq(crmProjects.isDocumentationOnly, 1), crmProjectIsDelivery())),
+      // An Opportunity (`projectHasOpportunity`) that is not won yet.
+      recordRows(
+        and(
+          sql`coalesce(${crmProjects.isDocumentationOnly}, 0) = 0`,
+          sql`${crmProjects.projectType} is distinct from 'internal'`,
+          sql`${crmProjects.status} is distinct from 'documented'`,
+          sql`not ${inArray(crmProjects.status, [...WON_STATUSES])}`,
+        ),
+      ),
+      // Clients are Workspace-wide.
+      db
+        .select({ id: crmClients.id, title: crmClients.name, meta: crmClients.company })
+        .from(crmClients)
+        .where(and(inWorkspace(crmClients), or(ilike(crmClients.name, pattern), ilike(crmClients.company, pattern))))
+        .orderBy(asc(sql`lower(${crmClients.name})`), asc(crmClients.id))
+        .limit(limit),
+      db
+        .select({ id: tasks.id, title: tasks.name, meta: projects.name, crmProjectId: tasks.crmProjectId })
+        .from(tasks)
+        .innerJoin(crmProjects, and(eq(crmProjects.id, tasks.crmProjectId), inWorkspace(crmProjects)))
+        .innerJoin(projects, and(eq(projects.id, crmProjects.projectId), inWorkspace(projects)))
+        .where(and(inWorkspace(tasks), ne(tasks.status, "archived"), visible, ilike(tasks.name, pattern)))
+        .orderBy(asc(sql`lower(${tasks.name})`), asc(tasks.id))
+        .limit(limit),
+      // The Projects whose documentation the reader may read, as `search` takes them.
+      this.getProjects(userId, scope),
+    ]);
+
+    const projectNames = new Map(visibleProjects.map((project) => [project.id, project.name]));
+    const documentRows =
+      projectNames.size > 0
+        ? await db
+            .select({ id: documents.id, title: documents.title, projectId: documents.projectId })
+            .from(documents)
+            .where(and(inArray(documents.projectId, [...projectNames.keys()]), inWorkspace(documents), ilike(documents.title, pattern)))
+            .orderBy(asc(sql`lower(${documents.title})`), asc(documents.id))
+            .limit(limit)
+        : [];
+
+    return {
+      projects: projectRows,
+      opportunities: opportunityRows,
+      clients: clientRows.map((row) => ({ ...row, meta: row.meta || null })),
+      tasks: taskRows,
+      documents: documentRows.map((row) => ({ id: row.id, title: row.title, meta: projectNames.get(row.projectId) ?? null })),
+    };
   }
 
   async getAllUserDocuments(userId: string, scope?: ProjectDocumentScope): Promise<Array<Document & { projectName: string }>> {
@@ -2059,9 +2130,9 @@ export class DatabaseStorage implements IStorage {
     const searchPattern = `%${query}%`;
     const docs = await this.companyDocumentRows(
       or(
-        like(companyDocuments.name, searchPattern),
-        like(companyDocuments.description, searchPattern),
-        like(companyDocuments.fileName, searchPattern)
+        ilike(companyDocuments.name, searchPattern),
+        ilike(companyDocuments.description, searchPattern),
+        ilike(companyDocuments.fileName, searchPattern)
       ),
     ).orderBy(desc(companyDocuments.createdAt));
 
@@ -2085,7 +2156,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async searchCompanyDocumentFolders(query: string): Promise<CompanyDocumentFolderWithCreator[]> {
-    const rows = await this.companyDocumentFolderRows(like(companyDocumentFolders.name, `%${query}%`)).orderBy(
+    const rows = await this.companyDocumentFolderRows(ilike(companyDocumentFolders.name, `%${query}%`)).orderBy(
       desc(companyDocumentFolders.createdAt),
     );
     return rows.map(({ folder, createdBy }) => ({ ...folder, createdBy: createdBy ?? undefined }));

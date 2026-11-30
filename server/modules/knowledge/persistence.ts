@@ -23,6 +23,18 @@ export interface SaveOptions {
   expectedUpdatedAt?: Date;
 }
 
+/** One record the v2 search found: `meta` is the line under its title, or null. */
+export type WorkspaceSearchRecord = { id: string; title: string; meta: string | null };
+
+/** The records v2 search reads by SQL, each kind at most `limit` long (F125). */
+export interface WorkspaceSearchRecords {
+  projects: WorkspaceSearchRecord[];
+  opportunities: WorkspaceSearchRecord[];
+  clients: WorkspaceSearchRecord[];
+  tasks: Array<WorkspaceSearchRecord & { crmProjectId: string }>;
+  documents: WorkspaceSearchRecord[];
+}
+
 export interface CompanyDocumentSaveOptions extends SaveOptions {
   /** Who is saving, for the audit trail of a move. Required when `folderId` is saved. */
   actorId?: string;
@@ -95,6 +107,17 @@ export interface KnowledgePersistence {
     query: string,
     scope?: ProjectDocumentScope
   ): Promise<Array<{ type: string; id: string; title: string; projectName?: string }>>;
+  /**
+   * Projects, Opportunities, Clients, Tasks and Project Documentation pages whose
+   * name holds `needle`, as far as `scope` lets the reader see (F125). `needle`
+   * is already escaped for LIKE.
+   */
+  searchWorkspaceRecords(
+    userId: string,
+    needle: string,
+    scope: ProjectDocumentScope,
+    limit: number
+  ): Promise<WorkspaceSearchRecords>;
   getAllUserDocuments(userId: string, scope?: ProjectDocumentScope): Promise<Array<Document & { projectName: string }>>;
 }
 

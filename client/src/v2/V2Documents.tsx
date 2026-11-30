@@ -14,6 +14,7 @@ import {
   composeLibrary,
   folderChoices,
   folderPath,
+  folderTrail,
   libraryOwnerOptions,
   readLibraryFilters,
   writeLibraryFilters,
@@ -205,7 +206,7 @@ export function V2DocumentsPage() {
   }, [filterQuery]);
 
   // Every visit re-reads; the cached list shows while it does (F55).
-  const { data, isLoading, isError, refetch } = useQuery<LibraryPayload>({
+  const { data, isLoading, isError, isFetching, refetch } = useQuery<LibraryPayload>({
     queryKey: ["/api/company-document-folders", "workspace-library"],
     queryFn: loadWorkspaceLibrary,
     staleTime: 0,
@@ -216,6 +217,25 @@ export function V2DocumentsPage() {
       notify.error(null, { fallback: "Workspace Documents could not be refreshed.", id: "v2-documents-refresh-failed" });
     }
   }, [isError, data]);
+  // A Folder search hit (?in=<id>) opens on that Folder, its ancestors expanded,
+  // once the register holds it; the param then goes, so it does not reopen.
+  const openFolderId = new URLSearchParams(search).get("in");
+  const registerFolders = data?.folders;
+  useEffect(() => {
+    if (!openFolderId || !registerFolders) return;
+    const trail = folderTrail(registerFolders, openFolderId);
+    // A cached register may predate the Folder: wait for the fresh one.
+    if (trail.length === 0 && isFetching) return;
+    if (trail.length > 0) {
+      setSelectedFolderId(openFolderId);
+      setExpandedFolderIds((current) => [...current, ...trail.filter((id) => !current.includes(id))]);
+    }
+    const params = new URLSearchParams(search);
+    params.delete("in");
+    const query = params.toString();
+    navigate(`/documents${query ? `?${query}` : ""}`, { replace: true });
+  }, [openFolderId, registerFolders, isFetching]);
+
   const ownerName = useWorkspaceOwnerName();
 
   const documents = (data?.documents ?? []).map(toDocument);
