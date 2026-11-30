@@ -2500,3 +2500,124 @@ every customer the addresses of all DocuFlow staff.
   row or to Pair a device; Revoke allowed in a Read-only Workspace.
 
 - **Fixed:** 2026-11-26. The shared confirmation says the computer stops recording and is signed out in every Workspace, that unsent captures are lost and that it must be paired again (seen); focus goes to the next row's Revoke (seen). A Read-only Workspace now allows Revoke and still refuses pairing (tests).
+
+## F119 - The Help articles describe v1 and the code
+
+- **Status:** closed - fixed 2026-11-30
+- **Found:** 2026-11-30, the Help Center review (seen unless marked)
+
+- The eight articles v2 shows are v1's (`client/src/pages/help-center/articles`), read in
+  full. Time Tracking, Getting Started, Administration and Desktop App are written for
+  developers: `POST /api/time-tracking/start`, `PATCH /api/admin/org-settings`, TanStack
+  Query, "one browser tab may act as leader", the policy's field names
+  (`captureIntervalMinMin`).
+- Some of it is now wrong, checked against the running app, GLOSSARY.md and the code:
+  - "The server stops any other active entry for your user", and "Overlapping entries
+    usually indicate two devices or a race; resolve by stopping duplicate timers": three
+    Timers can run at once since #400.
+  - Worked Today and This session: the 0.2.9 agent shows Worked time, and no This session.
+  - "Sign in with email and password"; a rail of Company Documents, Project Management:
+    CRM, Documentation; Help at `/help-center`; Administration "only when your account role
+    is admin". None of these is what v2 shows.
+  - Screencasts behind a feature flag: v2 sends `/time-tracking/screencasts` to Activity.
+  - A web popover that sends you to the desktop agent to start.
+- Release Notes is a placeholder: `Recent themes (v1 summary)`, then "rely on your team's
+  release announcements and GitHub release tags", "the repository commit history remains the
+  exhaustive source of truth".
+
+- **Proposal:** v2's own articles, in plain words: what a Member can do and where, as the
+  screens name it today, Simultaneous Timers included. The v1 articles stay for v1. Release
+  Notes goes until there is a real list.
+
+- **Fixed:** 2026-11-30. Seven v2 articles in `client/src/v2/helpArticles.ts`: Getting started, Time tracking (Simultaneous Timers and Worked time included), Projects and tasks, Desktop app, Activity, Administration, Questions and fixes. Each label they quote was read on the running screens or in the agent's code that day. The v1 articles are untouched; Release Notes is gone, and the v1 addresses of the other topics open their v2 article (seen). A test refuses `/api/`, `CRM`, `Screencast`, `TanStack`, `Worked Today` and the em dash in the articles.
+
+## F120 - Article images are uploaded by each Workspace
+
+- **Status:** closed - fixed 2026-11-30
+- **Found:** 2026-11-30, the Help Center review (seen; storage from code)
+
+- An Owner or Administrator reads `Screenshot required (admin only)`, the slot id
+  (`Slot: time-tracking-web-popover-task`) and an orange Upload image in the middle of an
+  article: 14 such slots across the articles (`HELP_SCREENSHOT_SLOT_IDS`). A Member sees
+  no image and no placeholder.
+- The images are kept per Workspace (`org_settings.help_center_screenshots`, `inWorkspace`):
+  each customer would have to photograph DocuFlow's own screens for DocuFlow's own help, and
+  every other Workspace would still see none. v1 had one organisation; v2 has many. The
+  rehearsal copy of v1's data (2026-10-26) holds no image in any slot; uploads in
+  production since then were not checked.
+
+- **Proposal:** articles carry no upload. Images, when there are some, ship with the app like
+  any other asset; until then the articles read without them.
+
+- **Fixed:** 2026-11-30. v2 articles carry no image and no upload (seen as Owner); the per-Workspace slots stay for v1 only.
+
+## F121 - Search reads only the topic names
+
+- **Status:** closed - fixed 2026-11-30
+- **Found:** 2026-11-30, the Help Center review (seen)
+
+- `pause` finds nothing, while Time Tracking explains pause and resume. Search matches the
+  eight titles and their one-line subtitles, not the articles.
+- The search is not in the address, so Back loses it.
+
+- **Proposal:** search the articles' headings and text, open the article at the section that
+  matched, and keep the search in the address.
+
+- **Fixed:** 2026-11-30. Search reads every word of the articles; each topic found lists the sections that match, which open at that section (seen: `pause` finds Time tracking, Desktop app and Activity; Several Timers at once opens at its heading). The search is in the address as `?q=`, and the count is announced.
+
+## F122 - Contact support
+
+- **Status:** closed - fixed 2026-11-30
+- **Found:** 2026-11-30, the Help Center review (seen unless marked)
+
+- `Send Support Request` stays disabled until a message is typed, and says nothing about why.
+- The category starts on Billing, so a bug report sent in a hurry is filed as billing. Four
+  categories in a select.
+- `Platform Staff answer by email`: the internal name, and no address. Nobody at DocuFlow is
+  told that a request arrived: it is stored and audited, and waits until someone opens the
+  back office (from code: `createSupportRequest` sends nothing; the only support emails go
+  to the Member, on an answer or a status change).
+- Sending works (seen on the dev server: `Support Request sent. Platform Staff answer by
+  email.`).
+- The Member never sees what they sent.
+
+- **Proposal:** the four categories shown at once, none chosen; Send enabled, saying what is
+  missing; "The DocuFlow team replies to <the account's email>"; `Send request`. Telling the
+  team by email when a request arrives is my suggestion, not something the review found
+  broken on screen.
+
+- **Fixed:** 2026-11-30. The four categories shown at once, none chosen; Send enabled, naming what is missing next to each field and focusing the first (seen); "The DocuFlow team replies by email to <the account's email>"; `Send request`. Telling the team by email when a request arrives was not done: it was my suggestion, still open.
+
+## F123 - Help Center polish
+
+- **Status:** closed - fixed 2026-11-30
+- **Found:** 2026-11-30, the Help Center review (seen)
+
+- Title case and `&` in the topic names: `Projects & Tasks`, `Devices, Entries &
+  Screencasts`, `FAQ & Troubleshooting`. The article title reads `Time Tracking` where the
+  breadcrumb and the tab read `Time tracking`.
+- A `Help Center` link above the article title repeats the breadcrumb.
+- `Search topics` takes a whole line with its own label, where other screens put one search
+  in the head.
+- `On this page` is a full card above the article, so the article starts below the fold on a
+  laptop. Its links reach their section (seen).
+- An unknown topic names itself from the address: `/help/nope` shows `Nope` in the
+  breadcrumb and `Nope - Help Center - DocuFlow` in the tab, over `This Help Center topic was
+  not found.`
+- Not checked: dark mode (the browser's dark setting did not change the app), and the screen
+  as a Member.
+
+- **Proposal:** sentence case and "and"; the breadcrumb alone; the search in the head; the
+  sections listed beside the article on a wide screen and folded above it on a narrow one.
+
+- **Fixed:** 2026-11-30. Sentence case, no `&` in the topic names; the breadcrumb alone; the search in the head; the sections in a sticky list beside the article on a wide screen and above it on a narrow one (seen at 1440 px and 375 px); an unknown topic reads `Topic not found` in the breadcrumb and the tab, over `This topic is not in the Help Center` (seen). Dark mode and the Member's view are still not checked.
+
+## F124 - The Project picker on the Timer card stays open
+
+- **Status:** open
+- **Found:** 2026-11-30, during the Help Center review, on Time Tracking (seen)
+
+- On the Timer card, typing a Project's name in the picker and pressing Enter picks it, but
+  the list stays open over the Task field and the filters until Escape.
+
+- **Proposal:** Enter picks the Project and closes the list, as a click does.

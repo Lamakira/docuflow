@@ -385,9 +385,21 @@ describe("Help article bodies render on v2 tokens (#216, ADR-0003)", () => {
     expect(docBlockClass("code", "v1")).toContain("bg-muted");
   });
 
-  it("reads the surface from the page that renders the article, and defaults to v1", () => {
-    expect(helpPageSource).toContain("HelpSurfaceProvider");
-    expect(helpPageSource).toMatch(/surface="v2"/);
+  it("renders v2's own article with the df-doc classes, and v1's components default to v1", () => {
+    for (const name of [
+      "df-doc-article",
+      "df-doc-section",
+      "df-doc-section-title",
+      "df-doc-section-body",
+      "df-doc-p",
+      "df-doc-list",
+      "df-doc-item",
+      "df-doc-ordered-list",
+      "df-doc-callout df-doc-callout-note",
+    ]) {
+      expect(helpPageSource, name).toContain(name);
+    }
+    expect(helpPageSource).not.toContain("HelpSurfaceProvider");
     expect(docBlocksSource).toContain("useHelpSurface");
     expect(docBlocksSource).toContain("docBlockClass");
     expect(helpScreenshotSource).toContain("docBlockClass");
