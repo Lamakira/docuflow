@@ -58,6 +58,8 @@ export type V2FilterSelectProps = {
   testId?: string;
   /** Extra classes on the trigger, for a screen's own motion or layout rule. */
   className?: string;
+  /** The id of a message about this field, read with it. */
+  describedBy?: string;
 };
 
 export function V2FilterSelect({
@@ -70,6 +72,7 @@ export function V2FilterSelect({
   active,
   testId,
   className,
+  describedBy,
 }: V2FilterSelectProps) {
   // Radix renders the closed panel into a detached fragment and portals the
   // selected item's text into the trigger. Passing the label outright removes
@@ -80,6 +83,7 @@ export function V2FilterSelect({
       <SelectTrigger
         className={className ? `df-filter-chip df-select-trigger ${className}` : "df-filter-chip df-select-trigger"}
         aria-label={ariaLabel ?? label}
+        aria-describedby={describedBy}
         data-active={active ? "true" : "false"}
         data-testid={testId}
       >

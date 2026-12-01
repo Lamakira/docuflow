@@ -65,16 +65,22 @@ export function V2CommandBar({
   return (
     <>
       <header className="df-command" data-testid="v2-command-bar">
-        <nav className="df-crumb">
+        <nav className="df-crumb" aria-label="Breadcrumb">
           {crumbs.map((crumb, index) => (
             <span key={`${crumb.label}-${index}`}>
-              {index > 0 ? <span style={{ color: "var(--df-placeholder)" }}>/</span> : null}
+              {index > 0 ? (
+                <span aria-hidden="true" style={{ color: "var(--df-placeholder)" }}>
+                  /
+                </span>
+              ) : null}
               {crumb.href ? (
                 <Link href={crumb.href} style={{ color: "var(--df-archive-slate)" }}>
                   {crumb.label}
                 </Link>
               ) : (
-                <span style={{ color: "var(--df-case-ink)" }}>{crumb.label}</span>
+                <span aria-current="page" style={{ color: "var(--df-case-ink)" }}>
+                  {crumb.label}
+                </span>
               )}
             </span>
           ))}

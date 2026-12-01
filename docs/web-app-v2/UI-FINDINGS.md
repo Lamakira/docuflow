@@ -3059,3 +3059,85 @@ every customer the addresses of all DocuFlow staff.
   the shadcn Sidebar, dressed as today.
 
 - **Fixed:** 2026-12-01. The Workspace rail is the shadcn Sidebar, dressed as before (240 / 60 px, amber active wash, same menus). The width still animates, as the shadcn Sidebar does: 160 ms ease-out, none under reduced motion. Ctrl+\ (Cmd+\) now toggles the rail, from the shadcn Sidebar.
+
+
+## F151 - Start Timer leads nowhere
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the top bar review (seen)
+
+- With no Project chosen, `Start Timer` in the top bar shows the toast `Choose a Project
+  before starting the Timer.` and nothing in the bar lets you choose one: the Project is
+  chosen on Time Tracking or in a Project's page. The toast lands over the search field.
+
+- **Proposal (owner's choice, 2026-12-01: "Choisir dans la barre"):** `Start Timer` opens a
+  small panel to choose the Project and the Task, then starts.
+
+- **Fixed:** 2026-12-01. The idle chip opens `Start a Timer`: the Project picker (focused on open), the Task select, Start. Seen: Start with no Project shows `Choose a Project.` under the field and focuses it; a Project chosen by typing and Enter; Start with no Task shows `Choose a Task.`; Escape closes the panel and focus is back on the chip; no toast. A Project with no Task shows `This Project has no Task yet.` and `Add a Task` (from code: no such Project in the dev data). No Timer was started during the check.
+
+
+## F152 - The Timer button hides what it runs
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the top bar review (from code)
+
+- The chip's button is named only `Start Timer`, `Pause Timer` or `Resume Timer`: the
+  `aria-label` replaces its content, so the Project and Task it runs are not read.
+
+- **Proposal:** `Pause Timer on <Task or Project>`, `Resume Timer on …`, `Stop Timer on …`.
+
+- **Fixed:** 2026-12-01. `Pause Timer on <Task or Project>`, `Resume Timer on …`, `Stop Timer on …` (from code: no Timer was started).
+
+
+## F153 - The breadcrumb is not labelled
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the top bar review (seen)
+
+- Its `<nav>` has no name, while the page holds a second one (`Workspace`); the last crumb is
+  not marked as the current page; the `/` separators are read aloud.
+
+- **Proposal:** `aria-label="Breadcrumb"`, `aria-current="page"` on the last crumb, the
+  separators hidden from screen readers.
+
+- **Fixed:** 2026-12-01. `aria-label="Breadcrumb"`, `aria-current="page"` on `Ledger migration`, both `/` hidden from screen readers (seen).
+
+
+## F154 - Top bar controls of four heights
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the top bar review (seen)
+
+- Search 43 px, Timer 37, Ask 34, bell 34; in a narrow bar 32, 37, 34, 34, with Ask 50 px
+  wide beside a 34 px bell.
+
+- **Proposal:** one height for every control of the bar.
+
+- **Fixed:** 2026-12-01. Search, Timer, Ask and the bell are 34 px tall; in the narrow bar search, Ask and the bell are 34 x 34 (seen at 1000 px).
+
+
+## F155 - Top bar type off the scale
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the top bar review (seen)
+
+- `Search DocuFlow` is 16 px beside a 12 px breadcrumb; the Timer's title is 11.5 px and its
+  second line 9.5 px, both off the type scale.
+
+- **Proposal:** the bar's text on the scale (12 px, its small line 10 px).
+
+- **Fixed:** 2026-12-01. `Search DocuFlow` at 12 px, centred in its field; the Timer's title 12 px, its second line 10 px. In the Start panel the field labels stay whole and the values sit on the left (seen, light and dark).
+
+
+## F156 - The Timer's toast covers the search
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the top bar review (seen)
+
+- Toasts sit at the top centre of the app, so the Timer's ones land on the search field, away
+  from the chip.
+
+- **Proposal:** the choice that raised the toast (F151) moves into the Timer's panel, where
+  its message sits next to the field; the app-wide toast position stays as it is.
+
+- **Fixed:** 2026-12-01. The messages that came as toasts now sit in the Start panel next to their field; `Timer started` and the other Timer toasts keep the app-wide position, which was not changed.
