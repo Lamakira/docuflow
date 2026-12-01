@@ -91,6 +91,9 @@
   --df-radius-2: 6px;
   --df-radius-3: 8px;
   --df-radius-4: 10px;
+  /* Reading width for a description, a note or a hint: lines a reader can follow, the same
+     on every card, whatever room is left beside them. Long-form prose keeps its own. */
+  --df-measure: 68ch;
   /* Type (#256). One step per band in the application ramp: labels, compact
      UI, body, long-form, record title, page title. */
   --df-text-1: 10px;
@@ -808,7 +811,7 @@
   margin: 6px 0 0;
   color: var(--df-archive-slate);
   font-size: var(--df-text-3);
-  max-width: 62ch;
+  max-width: var(--df-measure);
   line-height: 1.55;
 }
 
@@ -881,7 +884,7 @@
   color: var(--df-archive-slate);
   font-size: var(--df-text-3);
   line-height: 1.55;
-  max-width: 62ch;
+  max-width: var(--df-measure);
 }
 
 .df-attention-row,
@@ -1506,7 +1509,7 @@ button.df-activity-row {
   font-weight: 400;
   line-height: 1.45;
   color: var(--df-archive-slate);
-  max-width: 68ch;
+  max-width: var(--df-measure);
 }
 
 .df-toolbar {
@@ -1577,7 +1580,7 @@ button.df-activity-row {
   font-size: var(--df-text-2);
   line-height: 1.45;
   color: var(--df-archive-slate);
-  max-width: 64ch;
+  max-width: var(--df-measure);
 }
 
 .df-form-actions > .df-refusal-inline {
@@ -2074,7 +2077,7 @@ button.df-activity-row {
   font-size: var(--df-text-2);
   line-height: 1.45;
   color: var(--df-archive-slate);
-  max-width: 64ch;
+  max-width: var(--df-measure);
 }
 
 .df-billing-seats {
@@ -2459,7 +2462,7 @@ button.df-activity-row {
   font-size: var(--df-text-2);
   line-height: 1.45;
   color: var(--df-archive-slate);
-  max-width: 68ch;
+  max-width: var(--df-measure);
 }
 
 .df-policy-timezone {
@@ -5082,7 +5085,7 @@ button.df-activity-row {
   flex-direction: column;
   gap: var(--df-space-1);
   min-width: 0;
-  max-width: 68ch;
+  max-width: var(--df-measure);
 }
 
 .df-danger-copy .df-meta {
@@ -5388,7 +5391,7 @@ button.df-activity-row {
   color: var(--df-case-ink);
   font-size: var(--df-text-3);
   line-height: 1.55;
-  max-width: 62ch;
+  max-width: var(--df-measure);
 }
 
 .df-ask-user {
@@ -7618,7 +7621,7 @@ a.df-dossier-client-link:hover {
 .df-account-grace .df-card-sub {
   margin: 0;
   padding: var(--df-space-3) var(--df-space-4) 0;
-  max-width: 68ch;
+  max-width: var(--df-measure);
 }
 
 .df-account-survives .df-card-sub {
