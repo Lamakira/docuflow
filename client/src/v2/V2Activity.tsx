@@ -75,6 +75,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { SkeletonRegister, SkeletonSection, V2PageSkeleton } from "./V2Skeleton";
 import { V2PageHead } from "./V2PageHead";
+import { V2TabIndicator } from "./V2TabIndicator";
 
 type ScreenshotsResponse = {
   data: ActivityEvidenceInput[];
@@ -474,6 +475,7 @@ function ActivityDestination({ tab }: { tab: ActivityTabId }) {
             {item.label}
           </Link>
         ))}
+        <V2TabIndicator />
       </nav>
 
       <section className="df-card" data-testid="v2-activity-policy">

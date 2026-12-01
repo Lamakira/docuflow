@@ -98,6 +98,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { SkeletonRecordHead, SkeletonSection } from "./V2Skeleton";
+import { V2TabIndicator } from "./V2TabIndicator";
 
 type ProjectsResponse = { data: CrmProjectWithDetails[]; total?: number };
 type TimeStats = { totalDuration: number };
@@ -1220,6 +1221,7 @@ export function V2DossierPage() {
                 {item.count ? <span className="df-mono df-tab-count">{item.count}</span> : null}
               </Link>
             ))}
+            <V2TabIndicator />
           </nav>
         ) : null}
       </header>

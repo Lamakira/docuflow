@@ -26,6 +26,7 @@ import { V2AdministrationTrackingPolicy } from "./V2AdministrationTrackingPolicy
 import { V2AdministrationPipelineLists } from "./V2AdministrationPipelineLists";
 import { V2AdministrationIntegrations } from "./V2AdministrationIntegrations";
 import { V2SupportAccess } from "./V2SupportAccess";
+import { V2TabIndicator } from "./V2TabIndicator";
 
 function isAdministrationTab(value: string): value is AdministrationTabId {
   return (ADMINISTRATION_TAB_IDS as readonly string[]).includes(value);
@@ -157,6 +158,7 @@ export function V2AdministrationPage() {
               {item.label}
             </TabsTrigger>
           ))}
+          <V2TabIndicator />
         </TabsList>
 
         <TabsContent value="workspace" className="df-admin-panel" data-testid="v2-administration-panel-workspace">

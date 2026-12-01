@@ -128,6 +128,13 @@ describe("DESIGN.md › Spacing & layout", () => {
     expect(barInline).toBe(pageInline);
   });
 
+  it("starts the first tab's label on the page title's edge: tabs carry no inline padding", () => {
+    const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.>[\]="]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
+    expect(rule(".df-tab")).toMatch(/padding:\s*var\(--df-space-\d\) 0;/);
+    expect(rule('.df-v2 .df-tab[role="tab"]')).toMatch(/padding:\s*var\(--df-space-\d\) 0;/);
+    expect(rule(".df-tabs")).toMatch(/gap:\s*var\(--df-space-\d\)/);
+  });
+
   it("gives every description, note and hint one reading width", () => {
     expect(css.match(/--df-measure:\s*\d+ch;/g)?.length).toBe(1);
     for (const selector of [".df-subhead", ".df-note", ".df-card-sub", ".df-form-actions > .df-form-note", ".df-billing-lead", ".df-policy-hint", ".df-danger-copy", ".df-refusal"]) {

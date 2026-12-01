@@ -52,6 +52,7 @@ import { V2CompactEmpty, V2EmptyState, V2LoadFailed } from "./V2EmptyState";
 import { V2PageHead } from "./V2PageHead";
 import { ChartCard, ChartSkeleton } from "./V2BackOfficeCharts";
 import { CapturesByHour, HoursPerDayChart } from "./V2AnalyticsCharts";
+import { V2TabIndicator } from "./V2TabIndicator";
 
 /**
  * Reads behind the Administration gate, which Analytics shares (#281). A 403 is
@@ -487,6 +488,7 @@ function RecordedTimeCard({
                   <span className="df-tab-count">{recorded.counts[id]}</span>
                 </TabsTrigger>
               ))}
+              <V2TabIndicator />
             </TabsList>
           </div>
           <TabsContent value="members" data-testid="v2-analytics-panel-members">
