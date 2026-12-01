@@ -29,6 +29,8 @@ export type V2ProjectPickerProps = {
   modal?: boolean;
   state?: "ready" | "loading" | "failed";
   testId?: string;
+  /** The id of a message about this field, read with it. */
+  describedBy?: string;
 };
 
 /** Choosing a Project among many: a shadcn Popover and Command, searched by name or Client. */
@@ -45,6 +47,7 @@ export function V2ProjectPicker({
   modal = false,
   state = "ready",
   testId,
+  describedBy,
 }: V2ProjectPickerProps) {
   const [open, setOpen] = useState(false);
   const chosen = options.find((option) => option.id === value);
@@ -65,6 +68,7 @@ export function V2ProjectPicker({
           aria-label={value || chosen ? `${ariaLabel}: ${text}` : ariaLabel}
           data-active={active ? "true" : "false"}
           disabled={disabled}
+          aria-describedby={describedBy}
           data-testid={testId}
         >
           {label ? <span className="df-select-prefix">{label}</span> : null}

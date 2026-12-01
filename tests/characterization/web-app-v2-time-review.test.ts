@@ -154,7 +154,9 @@ describe("Pause, Resume and Stop report (F69)", () => {
 
   it("the Timer chip signs off only what the server took", () => {
     for (const command of ["Pause", "Resume", "Start", "Stop"]) {
-      expect(chipSource).toMatch(new RegExp(`if \\(await handle${command}\\(\\)\\) notify\\.success`));
+      // Start also closes its panel before it signs off (F151).
+      const signOff = command === "Start" ? "\\{[^}]*notify" : "notify";
+      expect(chipSource).toMatch(new RegExp(`if \\(await handle${command}\\(\\)\\) ${signOff}\\.success`));
     }
   });
 });
@@ -206,7 +208,7 @@ describe("which Projects take time (F71)", () => {
   });
 
   it("starts no Timer on a sale from the chip or the Dossier", () => {
-    expect(chipSource).toContain("selected && !isTimerProject(selected)");
+    expect(chipSource).toContain("kept && isTimerProject(kept)");
     expect(dossierSource.match(/!canTrackTime/g)).toHaveLength(2);
   });
 });

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { useLocation } from "wouter";
+import { useEffect, useRef, useState } from "react";
+import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useTimeTracker } from "@/contexts/TimeTrackerContext";
@@ -8,7 +8,9 @@ import { timerChipCommands } from "./chrome";
 import { formatElapsedClock, timerChipModel } from "./presentation";
 import { useStartTimer } from "./V2StartTimer";
 import { notify } from "./notify";
-import { isTimerProject, projectTasksHref } from "./time";
+import { isTimerProject, projectTasksHref, timerProjectOptions } from "./time";
+import { V2ProjectPicker } from "./V2ProjectPicker";
+import { V2FilterSelect, V2_SELECT_NONE } from "./V2Select";
 
 export function V2TimerChip({
   variant = "chip",
@@ -17,7 +19,6 @@ export function V2TimerChip({
   variant?: "chip" | "strip";
   workspaceLabel?: string | null;
 }) {
-  const [, navigate] = useLocation();
   const {
     activeEntry,
     taskTodayDuration,
@@ -27,6 +28,10 @@ export function V2TimerChip({
     projects,
     tasks,
     selectedProjectId,
+    setSelectedProjectId,
+    selectedTaskId,
+    setSelectedTaskId,
+    requiresTaskForStart,
     taskStartBlockedReason,
     timers,
     handlePause,
@@ -40,6 +45,10 @@ export function V2TimerChip({
   // Start asks add or switch first (ADR-0031); it answers true only once the server took the Timer.
   const { start: handleStart, dialog: startDialog } = useStartTimer();
   const [timersOpen, setTimersOpen] = useState(false);
+  const [startOpen, setStartOpen] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [problem, setProblem] = useState<"project" | "task" | "loading" | null>(null);
+  const startPanel = useRef<HTMLDivElement | null>(null);
 
   const project = projects.find((item) => item.id === activeEntry?.crmProjectId);
   const projectName = project?.project?.name || null;
@@ -57,6 +66,53 @@ export function V2TimerChip({
     workspaceLabel,
   });
   const commands = timerChipCommands(model.appearance);
+  const runningOn = task?.name ?? projectLabel;
+  const mainLabel = timerLabel(commands.primary, runningOn);
+
+  // A Project kept from a Timer stopped elsewhere may be a sale, or gone: it counts as none.
+  const kept = projects.find((item) => item.id === selectedProjectId);
+  const chosenProjectId = kept && isTimerProject(kept) ? selectedProjectId : "";
+  const openTasks = tasks.filter((item) => item.status !== "archived");
+
+  function fieldTrigger(field: "project" | "task") {
+    return startPanel.current?.querySelector<HTMLElement>(`[data-field="${field}"] button`) ?? null;
+  }
+
+  function closeStart(open: boolean) {
+    setStartOpen(open);
+    if (!open) setProblem(null);
+  }
+
+  async function onStart() {
+    if (starting) return;
+    if (!chosenProjectId) {
+      setProblem("project");
+      fieldTrigger("project")?.focus();
+      return;
+    }
+    if (requiresTaskForStart) {
+      if (taskStartBlockedReason === "loading") {
+        setProblem("loading");
+        return;
+      }
+      if (taskStartBlockedReason === "no_tasks") return;
+      if (taskStartBlockedReason === "no_task_selected") {
+        setProblem("task");
+        fieldTrigger("task")?.focus();
+        return;
+      }
+    }
+    setProblem(null);
+    setStarting(true);
+    try {
+      if (await handleStart()) {
+        setStartOpen(false);
+        notify.success("Timer started");
+      }
+    } finally {
+      setStarting(false);
+    }
+  }
 
   async function onPrimary() {
     if (commands.primary === "pause") {
@@ -67,24 +123,6 @@ export function V2TimerChip({
       if (await handleResume()) notify.success("Timer resumed");
       return;
     }
-    // A Project kept from a Timer stopped elsewhere may be a sale, or gone.
-    const selected = projects.find((item) => item.id === selectedProjectId);
-    if (taskStartBlockedReason === "no_project" || !selectedProjectId || (selected && !isTimerProject(selected))) {
-      notify.info("Choose a Project before starting the Timer.");
-      return;
-    }
-    if (taskStartBlockedReason === "no_tasks") {
-      notify.info("This Project has no Task yet.", {
-        action: { label: "Add a Task", onClick: () => navigate(projectTasksHref(selectedProjectId)) },
-        duration: 8000,
-      });
-      return;
-    }
-    if (taskStartBlockedReason === "no_task_selected" || taskStartBlockedReason === "loading") {
-      notify.info("Choose a Task before starting the Timer.");
-      return;
-    }
-    if (await handleStart()) notify.success("Timer started");
   }
 
   async function onStop() {
@@ -98,16 +136,17 @@ export function V2TimerChip({
   };
 
   const strip = variant === "strip";
+  const idleChip = !strip && model.appearance === "idle";
   if (strip && model.appearance === "idle") return null;
 
-  return (
-    <div
-      className={strip ? "df-timer-strip" : "df-chip"}
-      data-appearance={model.appearance}
-      data-testid={strip ? "v2-timer-strip" : "v2-timer-chip"}
-      data-amber={model.holdsAmber ? "true" : "false"}
-    >
-      <button type="button" className="df-chip-main" onClick={onPrimary} aria-label={timerLabel(commands.primary)}>
+  const mainButton = (
+      <button
+        type="button"
+        className="df-chip-main"
+        onClick={idleChip ? undefined : onPrimary}
+        aria-label={mainLabel}
+        {...(idleChip ? { "aria-haspopup": "dialog" as const } : {})}
+      >
         <span
           style={{
             width: 7,
@@ -122,7 +161,7 @@ export function V2TimerChip({
             className={model.appearance === "running" ? undefined : "df-nav"}
             style={{
               fontWeight: 500,
-              fontSize: strip ? 12 : model.appearance === "paused" ? 12 : 11.5,
+              fontSize: strip ? 12 : "var(--df-text-2)",
               color: model.appearance === "running" ? "var(--df-case-ink)" : "var(--df-archive-slate)",
               whiteSpace: "nowrap",
               overflow: "hidden",
@@ -135,7 +174,7 @@ export function V2TimerChip({
           {model.appearance === "running" && model.subtitle ? (
             <span
               className="df-mono"
-              style={{ fontSize: 9.5, color: "var(--df-archive-slate)" }}
+              style={{ fontSize: "var(--df-text-1)", color: "var(--df-archive-slate)" }}
             >
               {model.subtitle}
             </span>
@@ -162,8 +201,104 @@ export function V2TimerChip({
           <PlayIcon />
         ) : null}
       </button>
+  );
+
+  return (
+    <div
+      className={strip ? "df-timer-strip" : "df-chip"}
+      data-appearance={model.appearance}
+      data-testid={strip ? "v2-timer-strip" : "v2-timer-chip"}
+      data-amber={model.holdsAmber ? "true" : "false"}
+    >
+      {idleChip ? (
+        <Popover open={startOpen} onOpenChange={closeStart}>
+          <PopoverTrigger asChild>{mainButton}</PopoverTrigger>
+          <PopoverContent
+            ref={startPanel}
+            align="end"
+            className="df-v2 df-timer-start"
+            data-testid="v2-timer-start-panel"
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              fieldTrigger("project")?.focus();
+            }}
+          >
+            <h2 className="df-card-title df-timer-start-title">Start a Timer</h2>
+            <div className="df-timer-start-field" data-field="project">
+              <V2ProjectPicker
+                variant="field"
+                label="Project"
+                ariaLabel="Project"
+                value={chosenProjectId}
+                options={timerProjectOptions(projects)}
+                onChange={(next) => {
+                  setSelectedProjectId(next);
+                  setSelectedTaskId("");
+                  setProblem(null);
+                }}
+                describedBy={problem === "project" ? "df-timer-start-project-error" : undefined}
+              />
+              {problem === "project" ? (
+                <p id="df-timer-start-project-error" className="df-note df-timer-start-error" role="alert">
+                  Choose a Project.
+                </p>
+              ) : null}
+            </div>
+            {requiresTaskForStart ? (
+              taskStartBlockedReason === "no_tasks" ? (
+                <div className="df-timer-start-field">
+                  <p className="df-note df-timer-start-error">This Project has no Task yet.</p>
+                  <Link href={projectTasksHref(chosenProjectId)} onClick={() => setStartOpen(false)} className="df-timer-start-link">
+                    Add a Task
+                  </Link>
+                </div>
+              ) : (
+                <div className="df-timer-start-field" data-field="task">
+                  <V2FilterSelect
+                    label="Task"
+                    ariaLabel="Task"
+                    value={selectedTaskId || V2_SELECT_NONE}
+                    disabled={!chosenProjectId}
+                    onChange={(next) => {
+                      setSelectedTaskId(next === V2_SELECT_NONE ? "" : next);
+                      setProblem(null);
+                    }}
+                    options={[
+                      { value: V2_SELECT_NONE, label: "Choose a Task" },
+                      ...openTasks.map((item) => ({ value: item.id, label: item.name })),
+                    ]}
+                    describedBy={problem === "task" ? "df-timer-start-task-error" : undefined}
+                  />
+                  {problem === "task" ? (
+                    <p id="df-timer-start-task-error" className="df-note df-timer-start-error" role="alert">
+                      Choose a Task.
+                    </p>
+                  ) : null}
+                  {problem === "loading" && taskStartBlockedReason === "loading" ? (
+                    <p className="df-note df-timer-start-error" role="status">
+                      Loading Tasks…
+                    </p>
+                  ) : null}
+                </div>
+              )
+            ) : null}
+            <Button
+              variant="default"
+              type="button"
+              data-primary="case-ink"
+              className="df-btn"
+              disabled={starting}
+              onClick={() => void onStart()}
+            >
+              {starting ? "Starting…" : "Start"}
+            </Button>
+          </PopoverContent>
+        </Popover>
+      ) : (
+        mainButton
+      )}
       {commands.stop ? (
-        <button type="button" className="df-chip-stop" onClick={onStop} aria-label="Stop Timer" data-testid="v2-timer-stop">
+        <button type="button" className="df-chip-stop" onClick={onStop} aria-label={timerLabel("stop", runningOn)} data-testid="v2-timer-stop">
           <StopIcon />
         </button>
       ) : null}
@@ -283,9 +418,9 @@ function TimerRow({
   );
 }
 
-function timerLabel(command: "start" | "pause" | "resume" | "stop"): string {
+function timerLabel(command: "start" | "pause" | "resume" | "stop", on: string | null = null): string {
   if (command === "start") return "Start Timer";
-  if (command === "pause") return "Pause Timer";
-  if (command === "resume") return "Resume Timer";
-  return "Stop Timer";
+  if (command === "pause") return on ? `Pause Timer on ${on}` : "Pause Timer";
+  if (command === "resume") return on ? `Resume Timer on ${on}` : "Resume Timer";
+  return on ? `Stop Timer on ${on}` : "Stop Timer";
 }

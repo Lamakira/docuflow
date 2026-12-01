@@ -236,7 +236,8 @@ describe("v2 chrome actions (#184)", () => {
     const timerSource = source("V2TimerChip.tsx");
     expect(timerSource).toContain('notify.success("Timer paused")');
     expect(timerSource).toContain('notify.success("Timer started")');
-    expect(timerSource).toContain('notify.info("Choose a Project before starting the Timer.")');
+    // The choice that raised that toast moved into the Start panel (F151).
+    expect(timerSource).not.toContain("Choose a Project before starting the Timer.");
     expect(timerSource).not.toContain("onToast");
     expect(source("V2Shell.tsx")).not.toMatch(/V2ToastHost|showToast/);
     expect(css).not.toMatch(/\.df-toast\[data-state/);

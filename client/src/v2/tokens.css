@@ -559,7 +559,9 @@
   background: var(--df-cold-stock);
   border: 1px solid var(--df-divider);
   border-radius: var(--df-radius-2);
-  padding: var(--df-space-2) var(--df-space-3);
+  height: var(--df-control-h);
+  box-sizing: border-box;
+  padding: 0 var(--df-space-3);
   cursor: pointer;
   color: var(--df-muted-ink);
   font-size: var(--df-text-3);
@@ -607,6 +609,16 @@
 
   .df-command .df-search {
     flex: none;
+    width: var(--df-control-h);
+    justify-content: center;
+    padding: 0;
+  }
+
+  /* Icon only: as wide as it is tall, like the bell. */
+  .df-command button.df-btn[data-testid="v2-ask"] {
+    width: var(--df-control-h);
+    padding-left: 0;
+    padding-right: 0;
   }
 
   .df-command .df-command-label {
@@ -630,6 +642,8 @@
   min-width: 0;
   display: flex;
   flex-wrap: wrap;
+  /* The label's size, so the one-line box (1.4em) is the label's line, centred (F155). */
+  font-size: var(--df-text-2);
   line-height: 1.4;
   height: 1.4em;
   overflow: hidden;
@@ -645,6 +659,7 @@
 
 /* One line, cut with an ellipsis, rather than a label that wraps and grows the bar. */
 .df-search-label {
+  font-size: var(--df-text-2);
   flex: 1;
   min-width: 6em;
   text-align: left;
@@ -657,6 +672,8 @@
   display: flex;
   align-items: center;
   gap: 0;
+  height: var(--df-control-h);
+  box-sizing: border-box;
   border-radius: var(--df-radius-2);
   padding: 0;
   cursor: pointer;
@@ -681,12 +698,17 @@
   min-width: 0;
   flex: 1;
   margin: 0;
-  padding: var(--df-space-2) var(--df-space-3);
+  padding: 0 var(--df-space-3);
   border: 0;
   background: transparent;
   cursor: pointer;
   color: inherit;
   text-align: left;
+}
+
+/* The bar's chip is one control high; the phone strip keeps its own padding. */
+.df-chip .df-chip-main {
+  height: 100%;
 }
 
 .df-chip-stop {
@@ -695,7 +717,7 @@
   justify-content: center;
   align-self: stretch;
   margin: 0;
-  padding: var(--df-space-2) var(--df-space-3) var(--df-space-2) 0;
+  padding: 0 var(--df-space-3) 0 0;
   border: 0;
   background: transparent;
   cursor: pointer;
@@ -9216,4 +9238,55 @@ a.df-dossier-client-link:hover {
 
 .df-timers-stop-all {
   align-self: flex-end;
+}
+
+/* Start a Timer: the panel the idle chip opens (F151). */
+.df-v2.df-timer-start {
+  width: min(320px, calc(100vw - var(--df-space-4)));
+  display: flex;
+  flex-direction: column;
+  gap: var(--df-space-3);
+  padding: var(--df-space-4);
+}
+
+.df-timer-start-title {
+  font-size: var(--df-text-3);
+}
+
+.df-timer-start-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--df-space-1);
+}
+
+.df-timer-start-field .df-filter-chip {
+  width: 100%;
+  justify-content: space-between;
+}
+
+/* Both fields read the same way: the label whole, the value after it on the left, the
+   value cut with an ellipsis rather than the label ("Proje…"). */
+.df-timer-start-field :is(.df-project-picker-trigger, .df-filter-chip) > .df-select-prefix {
+  flex: none;
+  overflow: visible;
+}
+
+.df-timer-start-field :is(.df-project-picker-trigger, .df-filter-chip) > span:not(.df-select-prefix) {
+  flex: 1;
+  min-width: 0;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.df-timer-start-error.df-note {
+  padding: 0;
+  font-size: var(--df-text-2);
+}
+
+.df-timer-start-link {
+  font-size: var(--df-text-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
