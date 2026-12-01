@@ -591,10 +591,10 @@ describe("Administration shows one configuration section at a time (#281)", () =
 
   it("wears the v2 tab strip over shadcn's pill, in tokens that hold in the dark palette", () => {
     const active = rule('.df-v2 .df-tab[data-state="active"]');
-    expect(active).toMatch(/border-bottom-color:\s*var\(--df-amber-500\)/);
+    expect(rule(".df-tab-indicator")).toMatch(/background:\s*var\(--df-amber-500\)/);
     expect(active).toMatch(/color:\s*var\(--df-case-ink\)/);
     expect(rule('.df-v2 .df-tabs[role="tablist"]')).toMatch(/background:\s*transparent/);
-    expect(rule('.df-v2 .df-tab[role="tab"]')).toMatch(/padding:\s*var\(--df-space-2\) var\(--df-space-3\)/);
+    expect(rule('.df-v2 .df-tab[role="tab"]')).toMatch(/padding:\s*var\(--df-space-2\) 0;/);
     expect(rule(".df-v2 .df-admin-panel")).toMatch(/gap:\s*var\(--df-space-5\)/);
     expect(rule(".df-danger-row")).toMatch(/border-top:\s*1px solid var\(--df-alert-line\)/);
     expect(rule(".df-danger-row")).toMatch(/padding:\s*var\(--df-space-4\)/);

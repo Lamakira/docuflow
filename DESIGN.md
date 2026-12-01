@@ -47,6 +47,11 @@ the test that enforces it.
   Check: `tests/characterization/web-app-v2-design-rules.test.ts`.
   <!-- 2026-12-01: "le "Docuflow" dans la barre d'en haut la doit être aligné avec le titre des pages. actuellement ce n'est pas le cas. je vois un petit décalement" -->
 
+- **A tab strip starts its first label on the page title's left edge: tabs have no inline padding, the strip's gap spaces them, and the active underline runs under the label alone.**
+  Why: with 12px of padding on each tab, `Workspace` started 12px right of `Administration`.
+  Check: `tests/characterization/web-app-v2-design-rules.test.ts`.
+  <!-- 2026-12-01: "dans l'onglet "Administration", aligne les textes des tabs la à gauche plutôt qu'au centre" -->
+
 ## Copy
 
 - **A page's name appears in the sidebar and in its title, nowhere else. A top-level page's breadcrumb stops at the Workspace. A subtitle exists only when it says something the title does not: never "<Page> in <Workspace>."**

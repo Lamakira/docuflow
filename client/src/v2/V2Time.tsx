@@ -71,6 +71,7 @@ import { TASK_BATCH_ALL_DUPLICATES, planTaskBatch, taskBatchNotice, taskLines } 
 import { V2CompactEmpty, V2EmptyState, V2LoadFailed, V2RecordEmpty } from "./V2EmptyState";
 import { SkeletonRegister, SkeletonSection, V2PageSkeleton } from "./V2Skeleton";
 import { V2PageHead } from "./V2PageHead";
+import { V2TabIndicator } from "./V2TabIndicator";
 
 type TimeEntry = TimeEntryWithDetails & { secondsInPeriod?: number };
 type TimeEntriesResponse = {
@@ -173,6 +174,7 @@ export function V2TimePage() {
             {item.label}
           </Link>
         ))}
+        <V2TabIndicator />
       </nav>
       {tab === "stats" ? <TimeStatsPane /> : null}
       {tab === "projects" ? <ProjectTasksPane /> : null}

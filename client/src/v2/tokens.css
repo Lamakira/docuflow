@@ -4955,17 +4955,49 @@ button.df-activity-row {
   gap: var(--df-space-2);
 }
 
+/* The first tab's text starts on the page title's edge: tabs carry no inline padding, the
+   strip's gap spaces them, and the underline runs under the label alone. */
 .df-tabs {
+  position: relative;
   display: flex;
-  gap: var(--df-space-1);
+  gap: var(--df-space-6);
   overflow-x: auto;
+}
+
+/* One bar per strip, slid under the active tab by V2TabIndicator: translateX to the tab's left,
+   scaleX to its width on a 1px bar, so only transform animates. It slides only for a pointer
+   change (data-motion="slide"); keyboard, first paint and reduced motion move it instantly. */
+.df-tab-indicator {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 2px;
+  background: var(--df-amber-500);
+  transform-origin: left;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.df-tab-indicator[data-ready="true"] {
+  opacity: 1;
+}
+
+.df-tab-indicator[data-motion="slide"] {
+  transition: transform var(--duration-ui) var(--ease-in-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .df-tab-indicator[data-motion="slide"] {
+    transition: none;
+  }
 }
 
 .df-tab {
   display: flex;
   align-items: center;
   gap: var(--df-space-2);
-  padding: var(--df-space-2) var(--df-space-3);
+  padding: var(--df-space-2) 0;
   border-bottom: 2px solid transparent;
   color: var(--df-archive-slate);
   font-weight: 500;
@@ -4978,7 +5010,6 @@ button.df-activity-row {
 .df-tab[data-active="true"] {
   color: var(--df-case-ink);
   font-weight: 600;
-  border-bottom-color: var(--df-amber-500);
 }
 
 .df-tab-count {
@@ -4999,7 +5030,7 @@ button.df-activity-row {
 }
 
 .df-v2 .df-tab[role="tab"] {
-  padding: var(--df-space-2) var(--df-space-3);
+  padding: var(--df-space-2) 0;
   border-radius: 0;
   font-size: var(--df-text-3);
   background: transparent;
@@ -5010,7 +5041,6 @@ button.df-activity-row {
 .df-v2 .df-tab[data-state="active"] {
   color: var(--df-case-ink);
   font-weight: 600;
-  border-bottom-color: var(--df-amber-500);
   background: transparent;
   box-shadow: none;
 }

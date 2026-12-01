@@ -227,7 +227,7 @@ describe("where colour goes", () => {
   });
 
   it("underlines the active tab in amber", () => {
-    expect(rule('.df-tab[data-active="true"]')).toMatch(/border-bottom-color:\s*var\(--df-amber-500\)/);
+    expect(rule(".df-tab-indicator")).toMatch(/background:\s*var\(--df-amber-500\)/);
   });
 
   it("gives each status tone its own ramp", () => {
