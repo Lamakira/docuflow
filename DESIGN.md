@@ -41,6 +41,12 @@ the test that enforces it.
   Check: `tests/characterization/web-app-v2-design-rules.test.ts`.
   <!-- 2026-11-25: "la mention "1 member" est plus petit que le bouton "Invite" et la mention "1 of 500 Billable Seats used." est trop espacé du titre [...] il y a un manque de cohérence dans la gestion de l'espace ici"; then, of plain text: "la mention "1 member" n'est pas directement visible et pour l'input de recherche et la case à cocher [...] ils prennent une ligne entière à eux seul" -->
 
+- **The top bar keeps the page's inline padding: the breadcrumb starts on the page title's left edge, and the bar's last control ends on the page's right edge.**
+  `.df-command` and `.df-page` share the same inline padding token.
+  Why: the bar's 20px against the page's 24px put `DocuFlow` 4px left of every page title.
+  Check: `tests/characterization/web-app-v2-design-rules.test.ts`.
+  <!-- 2026-12-01: "le "Docuflow" dans la barre d'en haut la doit être aligné avec le titre des pages. actuellement ce n'est pas le cas. je vois un petit décalement" -->
+
 ## Copy
 
 - **A page's name appears in the sidebar and in its title, nowhere else. A top-level page's breadcrumb stops at the Workspace. A subtitle exists only when it says something the title does not: never "<Page> in <Workspace>."**

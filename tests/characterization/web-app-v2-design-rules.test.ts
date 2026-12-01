@@ -119,4 +119,12 @@ describe("DESIGN.md › Spacing & layout", () => {
     expect(rule(".df-head-chip")).toMatch(/color:\s*var\(--df-case-ink\);/);
     expect(rule(".df-page-head .df-subhead")).toMatch(/margin:\s*0/);
   });
+
+  it("starts the top bar's breadcrumb on the page title's edge: the bar keeps the page's inline padding", () => {
+    const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.>]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
+    const pageInline = rule(".df-page").match(/padding:\s*\S+\s+(var\(--df-space-\d\))/)?.[1];
+    const barInline = rule(".df-command").match(/padding:\s*0\s+(var\(--df-space-\d\))/)?.[1];
+    expect(pageInline).toBeTruthy();
+    expect(barInline).toBe(pageInline);
+  });
 });
