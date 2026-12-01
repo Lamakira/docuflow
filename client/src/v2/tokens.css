@@ -368,7 +368,7 @@
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   font-size: var(--df-text-1);
-  color: var(--df-muted-ink);
+  color: var(--df-archive-slate);
   padding: 0 var(--df-space-2) var(--df-space-1);
 }
 
@@ -422,8 +422,6 @@
   width: var(--df-rail-width);
   background: var(--df-cold-stock);
   border-right: 1px solid var(--df-divider);
-  /* Handoff: collapse 160ms. Same duration token as press; reduced-motion drops it. */
-  transition: width var(--duration-press) var(--ease-out);
 }
 
 .df-rail[data-collapsed="true"] {
@@ -4792,10 +4790,6 @@ button.df-activity-row {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .df-rail {
-    transition: none;
-  }
-
   .df-search:active,
   .df-btn:active,
   .df-app-icon:active,
@@ -6262,6 +6256,7 @@ a.df-dossier-client-link:hover {
 }
 
 @media print {
+  .df-shell > [data-slot="sidebar"],
   .df-rail,
   .df-dossier-head,
   .df-tabs,
@@ -6732,16 +6727,6 @@ a.df-dossier-client-link:hover {
   border-bottom-color: var(--df-amber);
 }
 
-.df-nav-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 29;
-  border: 0;
-  padding: 0;
-  background: rgba(15, 21, 36, 0.28);
-  cursor: pointer;
-}
-
 .df-action-bar {
   display: flex;
   align-items: center;
@@ -6769,14 +6754,6 @@ a.df-dossier-client-link:hover {
 .df-v2[data-sheet-open="true"] .df-stage {
   opacity: 0.45;
   pointer-events: none;
-}
-
-.df-v2[data-chrome="mobile"] .df-rail[data-drawer="true"] {
-  position: fixed;
-  inset: 0 auto 0 0;
-  z-index: 30;
-  height: 100%;
-  box-shadow: 8px 0 24px rgba(15, 21, 36, 0.12);
 }
 
 .df-v2[data-chrome="mobile"] .df-page,
@@ -7904,6 +7881,10 @@ a.df-dossier-client-link:hover {
 
 .df-rail-collapse {
   display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
   padding: var(--df-space-1);
   border-radius: var(--df-radius-2);
   background: transparent;
@@ -7913,6 +7894,7 @@ a.df-dossier-client-link:hover {
 
 .df-rail-section {
   display: flex;
+  padding: 0;
   flex-direction: column;
   gap: var(--df-space-1);
 }
@@ -7932,6 +7914,204 @@ a.df-dossier-client-link:hover {
 .df-rail[data-collapsed="true"] .df-rail-label {
   justify-content: center;
   gap: 0;
+}
+
+/* The Workspace rail on the shadcn Sidebar (F150), dressed as the hand-made rail
+   was. The compound `.df-v2.df-rail` outranks the Sidebar's own utilities by
+   specificity, not by source order, and still matches the phone sheet, which is
+   portalled out of the shell. */
+.df-shell[data-chrome="desktop"] > [data-slot="sidebar"] {
+  /* The Sidebar shows itself from 768px; v2's desktop layout starts at 640px. */
+  display: block;
+}
+
+.df-v2.df-rail[data-slot="sidebar-container"] {
+  display: flex;
+}
+
+.df-v2.df-rail,
+.df-v2.df-rail [data-sidebar="sidebar"] {
+  background: var(--df-cold-stock);
+  color: var(--df-case-ink);
+}
+
+.df-v2.df-rail[data-mobile="true"] {
+  width: var(--df-rail-width);
+  max-width: 85vw;
+  padding: 0;
+  gap: 0;
+  border-right: 1px solid var(--df-divider);
+  box-shadow: 8px 0 24px rgba(15, 21, 36, 0.12);
+}
+
+/* The phone drawer opens as quickly as the context sheets do. */
+.df-v2.df-rail[data-mobile="true"][data-state="open"] {
+  animation-duration: var(--duration-ui);
+  animation-timing-function: var(--ease-out);
+}
+
+.df-v2.df-rail[data-mobile="true"][data-state="closed"] {
+  animation-duration: 140ms;
+  animation-timing-function: var(--ease-out);
+}
+
+/* Handoff: collapse 160ms. Same duration token as press; reduced-motion drops it. */
+.df-shell > [data-slot="sidebar"] > [data-slot="sidebar-gap"],
+.df-v2.df-rail[data-slot="sidebar-container"] {
+  transition-duration: var(--duration-press);
+  transition-timing-function: var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .df-shell > [data-slot="sidebar"] > [data-slot="sidebar-gap"],
+  .df-v2.df-rail[data-slot="sidebar-container"] {
+    transition: none;
+  }
+
+  /* The phone drawer fades instead of sliding. */
+  .df-v2.df-rail[data-mobile="true"][data-state] {
+    --tw-enter-translate-x: 0;
+    --tw-exit-translate-x: 0;
+  }
+}
+
+.df-v2.df-rail .df-rail-head {
+  gap: var(--df-space-3);
+  padding: var(--df-space-4) var(--df-space-4) var(--df-space-3);
+}
+
+.df-v2.df-rail[data-collapsed="true"] .df-rail-head {
+  padding: var(--df-space-4) var(--df-space-3) var(--df-space-3);
+}
+
+.df-v2.df-rail .df-rail-body {
+  gap: 0;
+  padding: var(--df-space-3);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* Collapsed, the Sidebar would clip its content; the rail still scrolls. */
+.df-v2.df-rail[data-collapsed="true"] .df-rail-body {
+  padding: var(--df-space-3) var(--df-space-2);
+  overflow-y: auto;
+}
+
+.df-rail-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--df-space-4);
+}
+
+.df-rail[data-collapsed="true"] .df-rail-nav {
+  gap: var(--df-space-2);
+}
+
+.df-v2.df-rail .df-rail-foot {
+  gap: var(--df-space-2);
+  padding: var(--df-space-3);
+}
+
+.df-v2.df-rail[data-collapsed="true"] .df-rail-foot {
+  padding: var(--df-space-3) var(--df-space-2);
+}
+
+.df-v2.df-rail .df-rail-section {
+  gap: var(--df-space-1);
+  padding: 0;
+}
+
+.df-v2.df-rail .df-rail-section[data-separated="true"] {
+  padding-top: var(--df-space-3);
+}
+
+.df-v2.df-rail .df-rail-menu {
+  gap: var(--df-space-1);
+}
+
+/* The footer links keep the footer's own spacing. */
+.df-v2.df-rail .df-rail-foot .df-rail-menu {
+  gap: var(--df-space-2);
+}
+
+.df-v2.df-rail .df-rail-item {
+  height: auto;
+  gap: var(--df-space-3);
+  padding: var(--df-space-2);
+  border-radius: var(--df-radius-2);
+  font-size: var(--df-text-3);
+  color: var(--df-archive-slate);
+  background: transparent;
+  overflow: visible;
+  transition: transform var(--duration-press) var(--ease-out);
+}
+
+.df-v2.df-rail .df-rail-item:hover,
+.df-v2.df-rail .df-rail-item:active {
+  background: var(--df-hover);
+  color: var(--df-archive-slate);
+}
+
+.df-v2.df-rail .df-rail-item[data-active="true"] {
+  background: var(--df-amber-wash);
+  border-radius: var(--df-radius-4);
+  color: var(--df-case-ink);
+  font-weight: 600;
+}
+
+.df-v2.df-rail[data-collapsed="true"] .df-rail-item {
+  width: 38px;
+  height: 34px;
+  margin: 0 auto;
+  padding: 0;
+  justify-content: center;
+}
+
+/* The v2 focus ring, restated over the Sidebar's `focus-visible:ring-2`. */
+.df-v2.df-rail .df-rail-item:focus-visible {
+  outline: 2px solid var(--df-amber);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--df-case-ink);
+}
+
+/* Collapsed, the Workspace tile opens the Workspace menu (F145). */
+.df-v2 .df-rail-ws-tile {
+  align-self: center;
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: var(--df-radius-2);
+  background: transparent;
+  cursor: pointer;
+}
+
+/* The first stop of the keyboard: out of sight until it has focus (F144). */
+.df-skip-link {
+  position: fixed;
+  top: var(--df-space-2);
+  left: var(--df-space-2);
+  z-index: 60;
+  padding: var(--df-space-2) var(--df-space-3);
+  border-radius: var(--df-radius-2);
+  background: var(--df-card-white);
+  color: var(--df-case-ink);
+  font-size: var(--df-text-3);
+  font-weight: 600;
+  text-decoration: none;
+  transform: translateY(calc(-100% - var(--df-space-4)));
+}
+
+/* The skip link's target takes focus so the next Tab starts in the page; it is not a control itself. */
+.df-v2 .df-main:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.df-v2 .df-skip-link:focus-visible {
+  transform: none;
+  outline: 2px solid var(--df-amber);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--df-case-ink);
 }
 
 .df-delivery p {

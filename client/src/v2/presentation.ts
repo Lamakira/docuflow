@@ -296,7 +296,7 @@ export const V2_NAV: V2NavSection[] = [
     ],
   },
   {
-    label: "Time & activity",
+    label: "Time and activity",
     items: [
       { id: "time", label: "Time Tracking", href: "/time" },
       { id: "activity", label: "Activity", href: "/activity" },
@@ -1016,5 +1016,5 @@ export function writeLibraryOpenState(storage: Pick<Storage, "setItem">, key: st
 
 export function memberCountLabel(count: number): string {
   const noun = count === 1 ? "member" : "members";
-  return `Workspace · ${count} ${noun}`;
+  return `${count} ${noun}`;
 }

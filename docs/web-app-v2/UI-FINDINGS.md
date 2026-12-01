@@ -2955,3 +2955,107 @@ every customer the addresses of all DocuFlow staff.
   (from code).
 
 - **Fixed:** 2026-12-01. The `Inbox` kicker is gone; the panel head reads `Notifications`. Delivery Preference stays in the panel (the suggestion was not taken up).
+
+
+## F144 - The sidebar does not say where you are
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the sidebar review (seen)
+
+- None of the 13 links carries `aria-current="page"`; the active one is marked only by its
+  look (`data-active`). There is no `Skip to content` link: a keyboard user crosses about 16
+  controls of the sidebar before the page.
+
+- **Proposal:** `aria-current="page"` on the active link; a skip link first in the page.
+
+- **Fixed:** 2026-12-01. The active link carries `aria-current="page"` (seen on Projects); `Skip to content` is the first stop of the keyboard and moves focus to the page (`main#df-main`, seen).
+
+
+## F145 - Collapsed, the sidebar hides its names and the Workspace switcher
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the sidebar review (seen)
+
+- Collapsed, each link is an icon whose name lives only in the native `title`: it shows on
+  a mouse hover after a delay, never on keyboard focus or touch.
+- Collapsed, the Workspace tile `DO` is a plain `div`: no switching or creating a Workspace
+  without expanding first.
+- Clients and People use the same icon (`Users`); collapsed, they cannot be told apart.
+
+- **Proposal:** a tooltip that opens on hover and focus; the tile opens the Workspace menu;
+  a distinct icon for Clients.
+
+- **Fixed:** 2026-12-01. Collapsed, each link keeps its name for screen readers (visually hidden text) and shows a tooltip on hover and on keyboard focus (seen: `Opportunities` on focus); the first tooltip waits 300 ms, the next ones open at once. The tile is a button, `DocuFlow, switch Workspace`, that opens the Workspace menu to the right (seen). Clients now uses a building icon.
+
+
+## F146 - The phone drawer does not hold focus
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the sidebar review (from code)
+
+- On a phone the sidebar is a hand-made drawer over a scrim button: focus does not move into
+  it, is not kept inside it, and does not return to the menu button when it closes. Escape
+  closes it.
+
+- **Proposal:** the drawer of the shadcn Sidebar (a Sheet), which traps focus, closes on
+  Escape and hands focus back.
+
+- **Fixed:** 2026-12-01. The phone drawer is the shadcn Sidebar's sheet, a dialog named `Navigation`: seen in a 390 px frame, focus moves to `Close navigation`, Escape closes it and focus is back on the menu button, which says whether the drawer is open. Between 640 and 767 px the rail stays fixed, as v2's desktop layout (seen at 700 px).
+
+
+## F147 - Group labels too faint in light
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the sidebar review (seen)
+
+- `Work`, `Knowledge` and `Time & activity` are `#8a94a6` on `#f3f5f7`: 2.8:1, under 4.5:1.
+  In dark they read 5:1.
+
+- **Proposal:** the label in the slate token the counts use (5.3:1 measured).
+
+- **Fixed:** 2026-12-01. The labels use the slate token: `#59657a` on the light rail (5.3:1), `#9aa6b8` on the dark one (seen).
+
+
+## F148 - The collapse button
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the sidebar review (seen)
+
+- It does not say whether the sidebar is expanded (`aria-expanded`); expanded, its only name
+  is its `title`, and it measures 23 x 23 px, under the 24 px target minimum.
+
+- **Proposal:** a named button with `aria-expanded`, at least 24 px.
+
+- **Fixed:** 2026-12-01. `Collapse navigation` / `Expand navigation`, with `aria-expanded`, 28 x 28 px (seen).
+
+
+## F149 - Sidebar copy and type
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the sidebar review (seen unless marked)
+
+- `Time & activity`: `and`, not `&`.
+- Under the Workspace name, `Workspace · 1 member`: `Workspace` repeats what the card is.
+  That line and the role (`OWNER`) are 9.5 px, off the type scale.
+- With one Workspace, the Workspace menu would open on a separator with nothing above it
+  (from code).
+
+- **Proposal:** `Time and activity`; `1 member`; both lines on the scale's smallest size; no
+  separator when there is no other Workspace.
+
+- **Fixed:** 2026-12-01. `Time and activity` in the rail and in the Help Center's Getting around article; the card reads `1 member`; both small lines are on the scale's smallest size; the separator shows only when there is another Workspace (from code: the dev account has two).
+
+
+## F150 - The sidebar is hand-made
+
+- **Status:** closed - fixed 2026-12-01
+- **Found:** 2026-12-01, the sidebar review (from code)
+
+- `V2Rail` is a hand-made `aside`, while the platform console's rail is already the shadcn
+  Sidebar (#314). F145, F146 and F148 are what the shadcn Sidebar gives on its own.
+- Collapsing animates the rail's width for 160 ms, so the page reflows on every frame.
+
+- **Proposal (owner's choice, 2026-12-01: "Sidebar shadcn"):** rebuild the Workspace rail on
+  the shadcn Sidebar, dressed as today.
+
+- **Fixed:** 2026-12-01. The Workspace rail is the shadcn Sidebar, dressed as before (240 / 60 px, amber active wash, same menus). The width still animates, as the shadcn Sidebar does: 160 ms ease-out, none under reduced motion. Ctrl+\ (Cmd+\) now toggles the rail, from the shadcn Sidebar.

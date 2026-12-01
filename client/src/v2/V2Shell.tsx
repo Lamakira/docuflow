@@ -7,6 +7,7 @@ import type { SafeUser } from "@shared/schema";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { SidebarProvider } from "@/components/ui/sidebar";
 import { V2AppBar } from "./V2AppBar";
 import { V2CommandBar } from "./V2CommandBar";
 import { V2ContextPanel } from "./V2ContextPanel";
@@ -188,10 +189,11 @@ export function V2Shell({ children }: { children: React.ReactNode }) {
   const workspaceName = current?.workspaceName ?? "Workspace";
   const memberCount = users.length;
   const projectCount = projectsResponse?.total ?? 0;
-  const showRail = layout.rail === "fixed" || navOpen;
   const sheetOpen = surface.kind !== "none";
   const phoneSheet = surface.kind === "sheet";
   const returnFocus = useReturnFocus(sheetOpen);
+  // The phone drawer is opened by the app bar's menu button, not a SheetTrigger.
+  const navReturnFocus = useReturnFocus(navOpen);
   const entry = workspaceEntry({
     memberships: memberships?.memberships ?? [],
     lastActiveWorkspaceId: memberships?.preferredWorkspaceId ?? null,
@@ -207,12 +209,10 @@ export function V2Shell({ children }: { children: React.ReactNode }) {
     setPanel(next);
   }
 
-  function toggleRail() {
-    setCollapsed((currentCollapsed) => {
-      const next = !currentCollapsed;
-      writeRailCollapsed(window.localStorage, next);
-      return next;
-    });
+  function setRailOpen(open: boolean) {
+    const next = !open;
+    setCollapsed(next);
+    writeRailCollapsed(window.localStorage, next);
   }
 
   if (onInvitation) {
@@ -252,37 +252,41 @@ export function V2Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <V2ChromeContext.Provider value={chrome}>
-      <div
-        className="df-v2"
+      <SidebarProvider
+        mobile={layout.mode === "mobile"}
+        open={!collapsed}
+        onOpenChange={setRailOpen}
+        openMobile={navOpen}
+        onOpenMobileChange={setNavOpen}
+        className="df-v2 df-shell"
         data-testid="v2-shell"
         data-chrome={layout.mode}
         data-page-primary="case-ink"
         data-timer-running={isRunning ? "true" : "false"}
         data-sheet-open={phoneSheet ? "true" : "false"}
-        style={{ height: "100vh", display: "flex", overflow: "hidden" }}
+        style={
+          {
+            height: "100vh",
+            display: "flex",
+            overflow: "hidden",
+            "--sidebar-width": "var(--df-rail-width)",
+            "--sidebar-width-icon": "var(--df-rail-collapsed)",
+          } as React.CSSProperties
+        }
       >
+        <a href="#df-main" className="df-skip-link">
+          Skip to content
+        </a>
         <V2PageTitle />
-        {mobile && navOpen ? (
-          <button
-            type="button"
-            className="df-nav-scrim"
-            aria-label="Close navigation"
-            onClick={() => setNavOpen(false)}
-          />
-        ) : null}
-        {showRail ? (
-          <V2Rail
-            collapsed={layout.rail === "drawer" ? false : collapsed}
-            onToggleCollapse={layout.rail === "drawer" ? () => setNavOpen(false) : toggleRail}
-            workspaceName={workspaceName}
-            memberCount={memberCount}
-            projectCount={projectCount}
-            drawer={layout.rail === "drawer"}
-            memberships={memberships}
-            timerWorkspaceId={activeEntry?.workspaceId ?? null}
-            onSwitchWorkspace={openWorkspace}
-          />
-        ) : null}
+        <V2Rail
+          workspaceName={workspaceName}
+          memberCount={memberCount}
+          projectCount={projectCount}
+          memberships={memberships}
+          timerWorkspaceId={activeEntry?.workspaceId ?? null}
+          onSwitchWorkspace={openWorkspace}
+          onCloseAutoFocus={navReturnFocus.onCloseAutoFocus}
+        />
         <div
           style={{
             flex: 1,
@@ -307,6 +311,7 @@ export function V2Shell({ children }: { children: React.ReactNode }) {
                 panel={panel}
                 onPanel={selectPanel}
                 onMenu={() => setNavOpen(true)}
+                navOpen={navOpen}
               />
             ) : (
               <V2CommandBar
@@ -321,7 +326,7 @@ export function V2Shell({ children }: { children: React.ReactNode }) {
                 {layout.timer === "strip" ? (
                   <V2TimerChip variant="strip" workspaceLabel={timerWorkspaceLabel} />
                 ) : null}
-                <main className="df-main" data-motion={RAIL_DESTINATION_MOTION}>
+                <main id="df-main" tabIndex={-1} className="df-main" data-motion={RAIL_DESTINATION_MOTION}>
                   <div
                     key={memberships?.activeWorkspaceId ?? "workspace"}
                     className="df-workspace-content"
@@ -393,7 +398,7 @@ export function V2Shell({ children }: { children: React.ReactNode }) {
             ) : null}
           </SheetContent>
         </Sheet>
-      </div>
+      </SidebarProvider>
     </V2ChromeContext.Provider>
   );
 }

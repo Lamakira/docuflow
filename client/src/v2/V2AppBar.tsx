@@ -10,9 +10,10 @@ type V2AppBarProps = {
   panel: V2CommandPanel | null;
   onPanel: (panel: V2CommandPanel | null) => void;
   onMenu: () => void;
+  navOpen?: boolean;
 };
 
-export function V2AppBar({ workspaceName, panel, onPanel, onMenu }: V2AppBarProps) {
+export function V2AppBar({ workspaceName, panel, onPanel, onMenu, navOpen = false }: V2AppBarProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const initials = workspaceInitials(workspaceName);
 
@@ -36,7 +37,7 @@ export function V2AppBar({ workspaceName, panel, onPanel, onMenu }: V2AppBarProp
   return (
     <>
       <header className="df-app-bar" data-testid="v2-app-bar">
-        <button type="button" className="df-app-icon" onClick={onMenu} aria-label="Open navigation" data-testid="v2-menu">
+        <button type="button" className="df-app-icon" onClick={onMenu} aria-label="Open navigation" aria-expanded={navOpen} data-testid="v2-menu">
           <MenuIcon />
         </button>
         <span className="df-tile" style={{ width: 22, height: 22, borderRadius: 4, fontSize: 9.5 }}>
