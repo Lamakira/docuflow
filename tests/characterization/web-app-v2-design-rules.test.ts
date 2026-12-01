@@ -127,4 +127,12 @@ describe("DESIGN.md › Spacing & layout", () => {
     expect(pageInline).toBeTruthy();
     expect(barInline).toBe(pageInline);
   });
+
+  it("gives every description, note and hint one reading width", () => {
+    expect(css.match(/--df-measure:\s*\d+ch;/g)?.length).toBe(1);
+    for (const selector of [".df-subhead", ".df-note", ".df-card-sub", ".df-form-actions > .df-form-note", ".df-billing-lead", ".df-policy-hint", ".df-danger-copy", ".df-refusal"]) {
+      const body = css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.>]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
+      expect(body, selector).toMatch(/max-width:\s*var\(--df-measure\)/);
+    }
+  });
 });
