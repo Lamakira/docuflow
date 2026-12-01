@@ -5,6 +5,7 @@ import {
   SearchX,
   ArrowLeftRight,
   Bell,
+  Building2,
   Calendar,
   ChartColumn,
   Clock,
@@ -51,7 +52,7 @@ function tone(token: string) {
 export const NAV_ICONS: Record<V2NavId, LucideIcon> = {
   today: Calendar,
   opportunities: Target,
-  clients: Users,
+  clients: Building2,
   projects: Grid2x2,
   documents: Folder,
   "project-documentation": FileText,

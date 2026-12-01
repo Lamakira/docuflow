@@ -50,7 +50,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
               "Today: what needs your attention, your active Projects and your team's day.",
               "Work: Opportunities, Clients and Projects.",
               "Knowledge: Workspace Documents, shared with the whole Workspace, and Project Documentation, kept with each Project.",
-              "Time & activity: Time Tracking and Activity.",
+              "Time and activity: Time Tracking and Activity.",
               "People, and for Owners and Administrators, Analytics and Administration.",
               "At the bottom: Devices, where you install and pair the desktop app, and this Help Center.",
             ],

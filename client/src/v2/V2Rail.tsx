@@ -10,6 +10,18 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  useSidebar,
+} from "@/components/ui/sidebar";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { composeAccountMenu } from "./chrome";
 import { BrandLockup, BrandMark } from "./BrandMark";
 import { V2ThemeToggle } from "./V2ThemeToggle";
@@ -36,31 +48,30 @@ import { planGateFor, useEntitlements } from "./plan";
 import { useRecordRoot } from "./useRecordLabel";
 
 type V2RailProps = {
-  collapsed: boolean;
-  onToggleCollapse: () => void;
   workspaceName: string;
   memberCount: number;
   projectCount: number;
-  drawer?: boolean;
   memberships?: MembershipsResponse;
   timerWorkspaceId?: string | null;
   onSwitchWorkspace?: (workspaceId: string) => void;
+  /** Hands focus back to the app bar's menu button when the phone drawer closes. */
+  onCloseAutoFocus?: (event: Event) => void;
 };
 
 export function V2Rail({
-  collapsed,
-  onToggleCollapse,
   workspaceName,
   memberCount,
   projectCount,
-  drawer = false,
   memberships,
   timerWorkspaceId = null,
   onSwitchWorkspace,
+  onCloseAutoFocus,
 }: V2RailProps) {
   const [location] = useLocation();
   const { user } = useAuth();
   const { theme } = useTheme();
+  const { state, isMobile, toggleSidebar, setOpenMobile } = useSidebar();
+  const collapsed = state === "collapsed" && !isMobile;
   const account = composeAccountMenu({ theme, platformAdmin: isPlatformAdmin(user) });
   const activeId = navIdForPath(location, useRecordRoot(location));
   const initials = workspaceInitials(workspaceName);
@@ -94,21 +105,26 @@ export function V2Rail({
   }
 
   return (
-    <aside
-      className="df-rail"
+    <Sidebar
+      collapsible="icon"
+      className="df-v2 df-rail"
       data-collapsed={collapsed ? "true" : "false"}
-      data-drawer={drawer ? "true" : "false"}
       data-testid="v2-rail"
+      mobileTitle="Navigation"
+      mobileDescription="The pages of this Workspace"
+      onCloseAutoFocus={onCloseAutoFocus}
+      overlayClassName="df-command-scrim"
     >
-      <div className="df-rail-head">
+      <SidebarHeader className="df-rail-head">
         <div className="df-rail-brand">
-          {collapsed && !drawer ? (
+          {collapsed ? (
             <button
               type="button"
               className="df-rail-expand"
               aria-label="Expand navigation"
+              aria-expanded="false"
               title="Expand navigation"
-              onClick={onToggleCollapse}
+              onClick={toggleSidebar}
               data-testid="v2-rail-collapse"
             >
               <BrandMark />
@@ -119,106 +135,118 @@ export function V2Rail({
               <button
                 type="button"
                 className="df-rail-collapse"
-                title={drawer ? "Close navigation" : "Collapse navigation"}
-                onClick={onToggleCollapse}
+                aria-label={isMobile ? "Close navigation" : "Collapse navigation"}
+                aria-expanded={isMobile ? undefined : true}
+                onClick={isMobile ? () => setOpenMobile(false) : toggleSidebar}
                 data-testid="v2-rail-collapse"
               >
-                {drawer ? <CloseIcon /> : <CollapseIcon />}
+                {isMobile ? <CloseIcon /> : <CollapseIcon />}
               </button>
             </>
           )}
         </div>
 
-        {collapsed ? (
-          <div
-            title={workspaceName}
-            className="df-tile"
-            style={{ width: 32, height: 32, borderRadius: 6, fontSize: 11, alignSelf: "center" }}
-          >
-            {initials}
-          </div>
-        ) : (
-          <WorkspaceSelector
-            name={workspaceName}
-            initials={initials}
-            memberCount={memberCount}
-            memberships={memberships}
-            timerWorkspaceId={timerWorkspaceId}
-            onSwitchWorkspace={onSwitchWorkspace}
-          />
-        )}
-      </div>
+        <WorkspaceSelector
+          name={workspaceName}
+          initials={initials}
+          memberCount={memberCount}
+          collapsed={collapsed}
+          memberships={memberships}
+          timerWorkspaceId={timerWorkspaceId}
+          onSwitchWorkspace={onSwitchWorkspace}
+        />
+      </SidebarHeader>
 
-      <nav className="df-rail-body" aria-label="Workspace">
-        {V2_NAV.map((section, index) => (
-          <div
-            key={section.label ?? `section-${index}`}
-            className="df-rail-section"
-            data-separated={section.separated ? "true" : "false"}
-          >
-            {!collapsed && section.label ? (
-              <div className="df-group-label">{section.label}</div>
-            ) : null}
-            {destinationsInReach(section.items, roleForReach).map((item) => {
-              const active = activeId === item.id;
-              const gate = planGateFor(item.id, entitlements);
-              const count =
-                item.countKey === "projects"
-                  ? projectCount
-                  : item.countKey === "people"
-                    ? memberCount
-                    : undefined;
-              return (
-                <Link
-                  key={item.id}
-                  href={item.href}
-                  className="df-rail-item df-nav"
-                  data-active={active ? "true" : "false"}
-                  title={gate ? `${item.label} · ${gate.requiredPlan}` : item.label}
-                  data-plan-gate={gate?.kind}
-                >
-                  <span className="df-rail-label">
-                    <RailIcon id={item.id} active={active} />
-                    {!collapsed ? (
-                      <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {item.label}
-                      </span>
-                    ) : null}
-                  </span>
-                  {!collapsed && gate ? (
-                    <span className="df-mono df-plan-tag" data-testid={`v2-plan-tag-${item.id}`}>
-                      {gate.requiredPlan.toUpperCase()}
-                    </span>
-                  ) : !collapsed && count != null ? (
-                    <span className="df-mono" style={{ fontSize: 10, color: "var(--df-archive-slate)" }}>
-                      {count}
-                    </span>
-                  ) : null}
-                </Link>
-              );
-            })}
-          </div>
-        ))}
-      </nav>
-
-      <div className="df-rail-foot">
-        {V2_FOOTER_NAV.map((item) => {
-          const active = activeId === item.id;
-          return (
-            <Link
-              key={item.id}
-              href={item.href}
-              className="df-rail-item df-nav"
-              data-active={active ? "true" : "false"}
-              title={item.label}
+      <SidebarContent className="df-rail-body">
+        <nav aria-label="Workspace" className="df-rail-nav">
+          {V2_NAV.map((section, index) => (
+            <SidebarGroup
+              key={section.label ?? `section-${index}`}
+              className="df-rail-section"
+              data-separated={section.separated ? "true" : "false"}
             >
-              <span className="df-rail-label">
-                <RailIcon id={item.id} active={active} />
-                {!collapsed ? <span>{item.label}</span> : null}
-              </span>
-            </Link>
-          );
-        })}
+              {!collapsed && section.label ? (
+                <div className="df-group-label">{section.label}</div>
+              ) : null}
+              <SidebarMenu className="df-rail-menu">
+                {destinationsInReach(section.items, roleForReach).map((item) => {
+                  const active = activeId === item.id;
+                  const gate = planGateFor(item.id, entitlements);
+                  const count =
+                    item.countKey === "projects"
+                      ? projectCount
+                      : item.countKey === "people"
+                        ? memberCount
+                        : undefined;
+                  return (
+                    <SidebarMenuItem key={item.id}>
+                      <SidebarMenuButton
+                        asChild
+                        isActive={active}
+                        tooltip={{
+                          children: gate ? `${item.label} · ${gate.requiredPlan}` : item.label,
+                          className: "df-v2",
+                        }}
+                        className="df-rail-item df-nav"
+                      >
+                        <Link
+                          href={item.href}
+                          aria-current={active ? "page" : undefined}
+                          data-plan-gate={gate?.kind}
+                        >
+                          <span className="df-rail-label">
+                            <RailIcon id={item.id} active={active} />
+                            {/* Collapsed, the name stays for screen readers; the tooltip only shows it. */}
+                            <span
+                              className={collapsed ? "df-sr-only" : undefined}
+                              style={collapsed ? undefined : { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+                            >
+                              {item.label}
+                            </span>
+                          </span>
+                          {!collapsed && gate ? (
+                            <span className="df-mono df-plan-tag" data-testid={`v2-plan-tag-${item.id}`}>
+                              {gate.requiredPlan.toUpperCase()}
+                            </span>
+                          ) : !collapsed && count != null ? (
+                            <span className="df-mono" style={{ fontSize: 10, color: "var(--df-archive-slate)" }}>
+                              {count}
+                            </span>
+                          ) : null}
+                        </Link>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+            </SidebarGroup>
+          ))}
+        </nav>
+      </SidebarContent>
+
+      <SidebarFooter className="df-rail-foot">
+        <SidebarMenu className="df-rail-menu">
+          {V2_FOOTER_NAV.map((item) => {
+            const active = activeId === item.id;
+            return (
+              <SidebarMenuItem key={item.id}>
+                <SidebarMenuButton
+                  asChild
+                  isActive={active}
+                  tooltip={{ children: item.label, className: "df-v2" }}
+                  className="df-rail-item df-nav"
+                >
+                  <Link href={item.href} aria-current={active ? "page" : undefined}>
+                    <span className="df-rail-label">
+                      <RailIcon id={item.id} active={active} />
+                      <span className={collapsed ? "df-sr-only" : undefined}>{item.label}</span>
+                    </span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            );
+          })}
+        </SidebarMenu>
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -238,7 +266,7 @@ export function V2Rail({
                     <span style={{ fontWeight: 600, fontSize: 12.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                       {displayName}
                     </span>
-                    <span className="df-mono" style={{ fontSize: 9.5, color: "var(--df-archive-slate)" }}>
+                    <span className="df-mono" style={{ fontSize: "var(--df-text-1)", color: "var(--df-archive-slate)" }}>
                       {role}
                     </span>
                   </span>
@@ -290,8 +318,8 @@ export function V2Rail({
             })}
           </DropdownMenuContent>
         </DropdownMenu>
-      </div>
-    </aside>
+      </SidebarFooter>
+    </Sidebar>
   );
 }
 
@@ -299,6 +327,7 @@ function WorkspaceSelector({
   name,
   initials,
   memberCount,
+  collapsed,
   memberships,
   timerWorkspaceId,
   onSwitchWorkspace,
@@ -306,6 +335,7 @@ function WorkspaceSelector({
   name: string;
   initials: string;
   memberCount: number;
+  collapsed: boolean;
   memberships?: MembershipsResponse;
   timerWorkspaceId: string | null;
   onSwitchWorkspace?: (workspaceId: string) => void;
@@ -320,23 +350,52 @@ function WorkspaceSelector({
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button" className="df-ws" data-testid="v2-workspace-selector">
-          <span className="df-tile" style={{ width: 22, height: 22, borderRadius: 4, fontSize: 10 }}>
-            {initials}
-          </span>
-          <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-            <span style={{ fontWeight: 600, fontSize: 12.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-              {name}
+      {collapsed ? (
+        // Collapsed, the tile itself opens the Workspace menu (F145).
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="df-rail-ws-tile"
+                aria-label={`${name}, switch Workspace`}
+                data-testid="v2-workspace-selector"
+              >
+                {/* The tile is a span: v2 resets a button's colour, which hid the initials. */}
+                <span className="df-tile" aria-hidden="true" style={{ width: 32, height: 32, borderRadius: 6, fontSize: 11 }}>
+                  {initials}
+                </span>
+              </button>
+            </DropdownMenuTrigger>
+          </TooltipTrigger>
+          <TooltipContent side="right" align="center" className="df-v2">
+            {name}
+          </TooltipContent>
+        </Tooltip>
+      ) : (
+        <DropdownMenuTrigger asChild>
+          <button type="button" className="df-ws" data-testid="v2-workspace-selector">
+            <span className="df-tile" style={{ width: 22, height: 22, borderRadius: 4, fontSize: 10 }}>
+              {initials}
             </span>
-            <span className="df-mono" style={{ fontSize: 9.5, color: "var(--df-archive-slate)" }}>
-              {memberCountLabel(memberCount)}
+            <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+              <span style={{ fontWeight: 600, fontSize: 12.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                {name}
+              </span>
+              <span className="df-mono" style={{ fontSize: "var(--df-text-1)", color: "var(--df-archive-slate)" }}>
+                {memberCountLabel(memberCount)}
+              </span>
             </span>
-          </span>
-          <SwapIcon />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="df-v2 df-menu df-menu-match-trigger" data-testid="v2-workspace-menu">
+            <SwapIcon />
+          </button>
+        </DropdownMenuTrigger>
+      )}
+      <DropdownMenuContent
+        side={collapsed ? "right" : "bottom"}
+        align="start"
+        className={`df-v2 df-menu${collapsed ? "" : " df-menu-match-trigger"}`}
+        data-testid="v2-workspace-menu"
+      >
         {switcher.others.map((row) => (
           <WorkspaceRow
             key={row.workspaceId}
@@ -345,7 +404,7 @@ function WorkspaceSelector({
           />
         ))}
         {/* Flow 4: a secondary action, under the Workspaces it belongs beside. */}
-        <DropdownMenuSeparator className="df-menu-separator" />
+        {switcher.others.length > 0 ? <DropdownMenuSeparator className="df-menu-separator" /> : null}
         <DropdownMenuItem asChild className="df-menu-item">
           <Link href="/workspaces/new" data-testid="v2-new-workspace">
             Create a Workspace

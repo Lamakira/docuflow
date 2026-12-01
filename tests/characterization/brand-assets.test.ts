@@ -140,7 +140,7 @@ describe("brand mark: the d and the dot (#326)", () => {
   it("puts the lockup in the rail, the platform frame and sign-in; the lone mark when the rail is collapsed", () => {
     const rail = read("client/src/v2/V2Rail.tsx");
     expect(rail).toMatch(
-      /collapsed && !drawer \? \(\s*<button[^>]*className="df-rail-expand"[^>]*aria-label="Expand navigation"[^>]*onClick=\{onToggleCollapse\}[^>]*data-testid="v2-rail-collapse"[^>]*>\s*<BrandMark \/>\s*<\/button>\s*\) : \(\s*<>\s*<BrandLockup \/>\s*<button[^>]*className="df-rail-collapse"/,
+      /\{collapsed \? \(\s*<button[^>]*className="df-rail-expand"[^>]*aria-label="Expand navigation"[^>]*onClick=\{toggleSidebar\}[^>]*data-testid="v2-rail-collapse"[^>]*>\s*<BrandMark \/>\s*<\/button>\s*\) : \(\s*<>\s*<BrandLockup \/>\s*<button[^>]*className="df-rail-collapse"/,
     );
     expect(rail).not.toContain('<BrandMark label="DocuFlow" />');
     const frame = read("client/src/v2/V2PlatformFrame.tsx");
