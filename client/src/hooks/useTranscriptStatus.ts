@@ -25,7 +25,7 @@ export function useTranscriptStatus(documentId: string | undefined) {
     refetchInterval: (query) => {
       const data = query.state.data;
       if (data && (data.pending > 0 || data.processing > 0)) {
-        return 3000;
+        return 6 * 60_000;
       }
       return false;
     },

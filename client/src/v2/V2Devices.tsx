@@ -61,7 +61,7 @@ export function V2DevicesPage() {
 
   const { data, isLoading, isError, refetch } = useQuery<DevicesResponse>({
     queryKey: [agentDevicesPath()],
-    refetchInterval: 15_000,
+    refetchInterval: 6 * 60_000,
   });
 
   useRefreshFailure(isError && data !== undefined, "Your Devices could not be refreshed.", "v2-devices-refresh-failed");

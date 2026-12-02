@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { Play, Pause, Loader2, FileText, ChevronDown, ChevronUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { startVisiblePolling } from "@/lib/visiblePolling";
 
 interface NoteAudioPlayerProps {
   audioUrl: string;
@@ -48,9 +49,7 @@ export function NoteAudioPlayer({
       }
     };
 
-    checkTranscript();
-    const interval = setInterval(checkTranscript, 2000);
-    return () => clearInterval(interval);
+    return startVisiblePolling(checkTranscript, true);
   }, [audioRecordingId, transcriptStatus]);
 
   const formatTime = (seconds: number) => {

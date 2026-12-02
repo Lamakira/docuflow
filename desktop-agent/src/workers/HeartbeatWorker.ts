@@ -7,13 +7,13 @@
  * Phase 3 MVP
  */
 
-import { app } from "electron";
-import { ApiClient, type ServerTimerSummary } from "../lib/ApiClient";
-import { AgentStore } from "../lib/AgentStore";
+import type { ApiClient, ServerTimerSummary } from "../lib/ApiClient";
+import type { AgentStore } from "../lib/AgentStore";
 import { heartbeatTimeEntryId } from "../lib/systemAway";
 import { heartbeatTimeEntryIds } from "../lib/simultaneousTimers";
 import { PROTOCOL_BELOW_MINIMUM } from "../lib/agentProtocol";
 const HEARTBEAT_INTERVAL_MS = 60_000;
+const IDLE_HEARTBEAT_INTERVAL_MS = 30 * 60_000;
 
 type TimerSyncCallback = (
   /** Every active Timer, newest first (#400); one entry or none from a server before it. */
@@ -31,9 +31,11 @@ export class HeartbeatWorker {
   private apiClient: ApiClient;
   private store: AgentStore;
   private interval: ReturnType<typeof setInterval> | null = null;
+  private initialTimeout: ReturnType<typeof setTimeout> | null = null;
   private onTimerSync: TimerSyncCallback | null;
   private onPolicySync: PolicySyncCallback | null;
   private onPolicyRefreshFailed: PolicyRefreshFailedCallback | null;
+  private lastIdleHeartbeatAt: number | null = null;
 
   constructor(
     apiClient: ApiClient,
@@ -53,12 +55,16 @@ export class HeartbeatWorker {
     if (this.interval) return;
 
     // Initial heartbeat after short delay
-    setTimeout(() => this.sendHeartbeat(), 2000);
+    this.initialTimeout = setTimeout(() => this.sendHeartbeat(), 2000);
     this.interval = setInterval(() => this.sendHeartbeat(), HEARTBEAT_INTERVAL_MS);
     console.log("[HeartbeatWorker] Started (60s interval)");
   }
 
   stop(): void {
+    if (this.initialTimeout) {
+      clearTimeout(this.initialTimeout);
+      this.initialTimeout = null;
+    }
     if (this.interval) {
       clearInterval(this.interval);
       this.interval = null;
@@ -70,6 +76,15 @@ export class HeartbeatWorker {
     try {
       const deviceId = this.store.getDeviceId();
       if (!deviceId) return;
+      // An installed but unused agent must not keep the production DB awake.
+      // Running timers still need minute heartbeats for correct time accrual.
+      const running = this.store.getTimers().some((timer) => timer.status === "running")
+        || this.store.getTimerStatus() === "running";
+      const now = Date.now();
+      if (!running && this.lastIdleHeartbeatAt !== null
+        && now - this.lastIdleHeartbeatAt < IDLE_HEARTBEAT_INTERVAL_MS) return;
+      // Back off failed attempts too; an outage must not create an idle retry storm.
+      this.lastIdleHeartbeatAt = now;
 
       const requestedAtMono = performance.now();
       const result = await this.apiClient.sendHeartbeat({

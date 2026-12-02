@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { Play, Pause, FileText, ChevronDown, ChevronUp, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { startVisiblePolling } from "@/lib/visiblePolling";
 
 interface AudioPlayerAttrs {
   src: string;
@@ -45,12 +46,7 @@ function AudioPlayerComponent({ node }: { node: any }) {
       }
     };
 
-    // Check immediately
-    checkTranscript();
-
-    // Then poll every 2 seconds
-    const interval = setInterval(checkTranscript, 2000);
-    return () => clearInterval(interval);
+    return startVisiblePolling(checkTranscript, true);
   }, [recordingId, transcriptStatus]);
 
   const formatTime = (seconds: number) => {

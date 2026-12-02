@@ -133,7 +133,7 @@ export default function DevicesPage() {
   // Fetch devices
   const { data: devicesResponse, isLoading } = useQuery<{ data: Device[] }>({
     queryKey: ["/api/agent/devices"],
-    refetchInterval: 15000,
+    refetchInterval: 6 * 60_000,
   });
 
   // Which platforms have an installer file uploaded

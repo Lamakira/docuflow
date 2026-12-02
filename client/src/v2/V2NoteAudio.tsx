@@ -10,6 +10,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { startVisiblePolling } from "@/lib/visiblePolling";
 
 function clock(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds));
@@ -148,10 +149,10 @@ export function V2NoteAudioPlayer({
       }
     }
 
-    const interval = setInterval(check, 2000);
+    const stopPolling = startVisiblePolling(check);
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      stopPolling();
     };
   }, [audioRecordingId, status]);
 

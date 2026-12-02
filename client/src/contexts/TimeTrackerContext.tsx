@@ -112,12 +112,12 @@ export function TimeTrackerProvider({ children, report }: { children: ReactNode;
 
   const { data: activeEntry, isLoading: isLoadingActive } = useQuery<ActiveTimeEntry | null>({
     queryKey: ["/api/time-tracking/active"],
-    refetchInterval: 10000,
+    refetchInterval: 6 * 60_000,
   });
 
   const { data: timersResponse } = useQuery<{ data: TimerEntry[] }>({
     queryKey: ["/api/time-tracking/timers"],
-    refetchInterval: 10000,
+    refetchInterval: 6 * 60_000,
   });
   const timers = timersResponse?.data ?? EMPTY_TIMERS;
 

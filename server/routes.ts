@@ -1,4 +1,5 @@
 import express from "express";
+import { BACKGROUND_SCAN_MS } from "../shared/idlePolling";
 import type { Express, Request } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
@@ -5019,7 +5020,8 @@ Instructions:
   const backgroundJobs: NodeJS.Timeout[] = [];
 
   const startBackgroundJob = (task: () => void, intervalMs: number) => {
-    const handle = setInterval(task, intervalMs);
+    // These scans must leave enough query-free time for PostgreSQL to sleep.
+    const handle = setInterval(task, Math.max(intervalMs, BACKGROUND_SCAN_MS));
     handle.unref();
     backgroundJobs.push(handle);
   };

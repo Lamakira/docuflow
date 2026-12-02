@@ -5,6 +5,7 @@
  */
 
 import type { Job, JobsPort } from "./jobs";
+import { BACKGROUND_SCAN_MS } from "../shared/idlePolling";
 import type { ProcessRole } from "./config";
 import { logWarn } from "./logger";
 import { MissingWorkspaceContextError, runWithWorkspaceContext } from "./workspaceContext";
@@ -95,8 +96,8 @@ export function whenPlanIncludes(
   };
 }
 
-const TICK_EVERY_MS = 60_000;
-const POLL_MS = 1_000;
+const TICK_EVERY_MS = BACKGROUND_SCAN_MS;
+const POLL_MS = BACKGROUND_SCAN_MS;
 
 export interface WorkerLoop {
   stop: () => void;
@@ -117,6 +118,7 @@ export function startWorkerLoop(options?: {
   const tickEveryMs = options?.tickEveryMs ?? TICK_EVERY_MS;
   const claimerId = options?.claimerId ?? `worker-${process.pid}`;
   let stopped = false;
+  let wake: (() => void) | undefined;
 
   const running = (async () => {
     const { db } = await import("./db");
@@ -231,13 +233,26 @@ export function startWorkerLoop(options?: {
         const ran = await runner.runOne();
         if (!ran) break;
       }
-      await new Promise((resolve) => setTimeout(resolve, pollMs));
+      if (!stopped) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(() => {
+            wake = undefined;
+            resolve();
+          }, pollMs);
+          wake = () => {
+            clearTimeout(timer);
+            wake = undefined;
+            resolve();
+          };
+        });
+      }
     }
   })();
 
   return {
     stop() {
       stopped = true;
+      wake?.();
     },
     running,
   };

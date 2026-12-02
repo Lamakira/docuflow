@@ -24,7 +24,7 @@ import { formatElapsed, formatHM } from '../format';
 
 const PAST_DAYS = 4;
 const ROW_H = 39;
-const REFRESH_MS = 60_000;
+const REFRESH_MS = 6 * 60_000;
 const SPINNER_MS = 800;
 
 interface DayTotal { key: string; label: string; total: number }
@@ -82,7 +82,9 @@ export function ActivityScreen() {
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    const id = setInterval(() => void load(), REFRESH_MS);
+    const id = setInterval(() => {
+      if (document.visibilityState !== "hidden") void load();
+    }, REFRESH_MS);
     return () => clearInterval(id);
   }, [load]);
 

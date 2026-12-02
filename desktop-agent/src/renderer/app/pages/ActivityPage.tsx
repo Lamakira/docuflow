@@ -43,7 +43,9 @@ export function ActivityPage() {
   // Auto-refresh every 60s — matches the workedTodayServerBase refresh cadence
   // so the breakdown total stays in sync with the widget.
   useEffect(() => {
-    const id = setInterval(load, 60_000);
+    const id = setInterval(() => {
+      if (document.visibilityState !== "hidden") void load();
+    }, 6 * 60_000);
     return () => clearInterval(id);
   }, [load]);
 

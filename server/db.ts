@@ -4,6 +4,7 @@ import { drizzle as drizzlePg, type NodePgQueryResultHKT } from 'drizzle-orm/nod
 import type { PgDatabase } from 'drizzle-orm/pg-core';
 import pg from 'pg';
 import ws from "ws";
+import { IDLE_POOL_OPTIONS } from "../shared/idlePolling";
 import * as schema from "@shared/schema";
 import { config } from "./config";
 import { bindWorkspaceScope } from "./workspaceScope";
@@ -58,12 +59,12 @@ function createDb(): { pool: DbPool; db: Db; verifyRuntimeRole: () => Promise<Ru
   // production, where it is logged so one missed site does not take the app down.
   const scope = { onUnscopedRlsQuery: config.isProduction ? ("warn" as const) : ("throw" as const) };
   if (usePg) {
-    const pgPool = new pg.Pool({ connectionString });
+    const pgPool = new pg.Pool({ connectionString, ...IDLE_POOL_OPTIONS });
     bindWorkspaceScope(pgPool, scope);
     const verifyRuntimeRole = gateOnRuntimeRole(pgPool, gate);
     return { pool: pgPool, db: drizzlePg({ client: pgPool, schema }), verifyRuntimeRole };
   }
-  const neonPool = new NeonPool({ connectionString });
+  const neonPool = new NeonPool({ connectionString, ...IDLE_POOL_OPTIONS });
   bindWorkspaceScope(neonPool, scope);
   const verifyRuntimeRole = gateOnRuntimeRole(neonPool, gate);
   return { pool: neonPool, db: drizzleNeon({ client: neonPool, schema }), verifyRuntimeRole };

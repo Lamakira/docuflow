@@ -837,11 +837,12 @@ function startWorkers(): void {
   // Drop local copies of captures deleted on the web (not a capture worker: runs even with capture off).
   if (deletedCapturesInterval) clearInterval(deletedCapturesInterval);
   void sweepDeletedCaptures();
-  deletedCapturesInterval = setInterval(() => void sweepDeletedCaptures(), 5 * 60_000);
+  deletedCapturesInterval = setInterval(() => void sweepDeletedCaptures(), 30 * 60_000);
 
   // Refresh worked-today server base and detect day-boundary crossings.
   // Normal cadence: 60 s. Near calendar midnight (23:55–00:05) or in test rollover mode: 15 s.
   let _lastWorkedTodayDate = getLocalDayKey();
+  let lastWorkedTodayRefresh = Date.now();
 
   function scheduleWorkedTodayTick(): void {
     const now = new Date();
@@ -852,14 +853,19 @@ function startWorkers(): void {
 
     workedTodayInterval = setTimeout(async () => {
       const today = getLocalDayKey();
-      if (_lastWorkedTodayDate !== today) {
+      const dayChanged = _lastWorkedTodayDate !== today;
+      if (dayChanged) {
         console.log(`[Main] Day changed (${_lastWorkedTodayDate} → ${today}) — resetting workedTodayServerBase`);
         store.setWorkedTodayServerBase(0);
         pushStateToRenderer();
         _lastWorkedTodayDate = today;
       }
       stopPausedEntryFromPreviousDay("day-check");
-      await refreshWorkedTodayServerBase();
+      const running = store.getTimers().some((timer) => timer.status === "running");
+      if (dayChanged || running || Date.now() - lastWorkedTodayRefresh >= 30 * 60_000) {
+        await refreshWorkedTodayServerBase();
+        lastWorkedTodayRefresh = Date.now();
+      }
       pushStateToRenderer();
       scheduleWorkedTodayTick();
     }, interval) as unknown as ReturnType<typeof setInterval>;
@@ -1056,8 +1062,8 @@ async function sweepDeletedCaptures(): Promise<void> {
 
 function startResyncPolling(): void {
   stopResyncPolling();
-  resyncInterval = setInterval(() => syncTimerFromServer(), 5_000);
-  console.log("[Main] Timer resync polling started (5s)");
+  resyncInterval = setInterval(() => syncTimerFromServer(), 6 * 60_000);
+  console.log("[Main] Timer resync polling started (6m; commands still sync immediately)");
 }
 
 function stopResyncPolling(): void {

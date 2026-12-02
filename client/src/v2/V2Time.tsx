@@ -88,7 +88,7 @@ const STATS_MOTION = motionForSurface("time-stats-period").enterExit;
 /** How long a removed row stays drawn while it fades; the removal itself waits on nothing here. */
 const LEAVE_MS = 200;
 const UNDO_MS = 6000;
-const REREAD_MS = 60_000;
+const REREAD_MS = 6 * 60_000;
 
 function startOfWeek(value: Date): Date {
   const start = startOfDay(value);

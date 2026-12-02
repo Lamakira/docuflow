@@ -19,7 +19,7 @@ export function V2NotificationsButton({
   const { data: unread } = useQuery<{ count: number }>({
     queryKey: ["/api/notifications/unread-count"],
     staleTime: 0,
-    refetchInterval: 60_000,
+    refetchInterval: 6 * 60_000,
     refetchOnWindowFocus: true,
   });
   const count = unread?.count ?? 0;
