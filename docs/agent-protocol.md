@@ -342,7 +342,10 @@ sync_state
 5. If 401 → refresh token, retry
 6. If 429 / 5xx → increment attempt_count, set next_retry_at with
    exponential backoff: min(30s * 2^attempt, 15min)
-7. Repeat for pending_screenshots (presign → upload → confirm)
+7. Repeat for pending_screenshots (presign → upload → confirm), newest first:
+   a capture whose Timer has not reached the server yet is set aside, and one
+   that can never be sent (Time Entry stopped or gone, local file gone) is
+   removed, so neither holds up the others
 ```
 
 ### Compaction

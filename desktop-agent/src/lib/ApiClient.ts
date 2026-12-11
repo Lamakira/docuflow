@@ -515,7 +515,7 @@ export class ApiClient {
       if (retry.status === 403) await this.throwForbidden(retry, path, init);
       if (!retry.ok) {
         const data = await retry.json().catch(() => ({ message: retry.statusText }));
-        throw Object.assign(new Error(data.message || `Request failed: ${retry.status}`), { status: retry.status });
+        throw Object.assign(new Error(data.message || `Request failed: ${retry.status}`), { status: retry.status, entryStatus: data.entryStatus });
       }
       return retry.json().catch(() => null);
     }
@@ -528,7 +528,7 @@ export class ApiClient {
         throw Object.assign(new Error(`Server error (HTTP ${res.status}). Please try again.`), { status: res.status });
       }
       const data = await res.json().catch(() => ({ message: res.statusText }));
-      throw Object.assign(new Error(data.message || `Request failed: ${res.status}`), { status: res.status });
+      throw Object.assign(new Error(data.message || `Request failed: ${res.status}`), { status: res.status, entryStatus: data.entryStatus });
     }
 
     return res.json().catch(() => null);

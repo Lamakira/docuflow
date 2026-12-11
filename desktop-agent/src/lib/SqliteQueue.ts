@@ -14,6 +14,7 @@
 import fs from "fs";
 import path from "path";
 import { randomUUID } from "crypto";
+import { isLocalEntryId } from "./simultaneousTimers";
 
 export interface QueuedEvent {
   id: number;
@@ -52,6 +53,8 @@ export interface PendingTimerCommand {
   description?: string | null;
   /** Starts only (#400): `add` keeps the User's other Timers; absent or `switch` stops them. */
   mode?: "add" | "switch";
+  /** Starts only: the server id the placeholder became. Absent until the start syncs, and on queues written by an older build. */
+  resolvedEntryId?: string | null;
   createdAt: number;        // epoch ms — sort key for FIFO ordering
   syncedAt: number | null;  // epoch ms — null = not yet synced
   failedAt: number | null;  // epoch ms — null = not failed
@@ -64,6 +67,12 @@ interface QueueData {
   screenshots: PendingScreenshot[];
   timerCommands: PendingTimerCommand[];
 }
+
+/** What a capture's Time Entry id stands for: usable now, still to come, or never coming. */
+export type EntryIdResolution =
+  | { status: "known"; entryId: string }
+  | { status: "waiting" }
+  | { status: "lost" };
 
 function emptyData(): QueueData {
   return { nextEventId: 1, events: [], screenshots: [], timerCommands: [] };
@@ -215,11 +224,39 @@ export class SqliteQueue {
     return id;
   }
 
-  getNextPendingScreenshot(nowMs = Date.now()): PendingScreenshot | null {
-    const ready = this.data.screenshots
+  /**
+   * Captures due for a try, newest first: the server only takes captures for a
+   * running Timer, so a backlog must not hold up the live Timer's captures.
+   */
+  getReadyScreenshots(nowMs = Date.now()): PendingScreenshot[] {
+    return this.data.screenshots
       .filter((s) => s.nextRetryAt <= nowMs)
-      .sort((a, b) => a.createdAt - b.createdAt);
-    return ready[0] ?? null;
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  /** Every queued capture, ready or not (a snapshot: removing from it does not touch the queue). */
+  getAllScreenshots(): PendingScreenshot[] {
+    return this.data.screenshots.slice();
+  }
+
+  /**
+   * The server id a capture's Time Entry id stands for. A placeholder is
+   * waiting while its start is queued, and lost when the start was refused or
+   * never recorded (queues from before #421 did not keep the real id).
+   */
+  resolveEntryId(entryId: string): EntryIdResolution {
+    if (!isLocalEntryId(entryId)) return { status: "known", entryId };
+    const start = this.data.timerCommands.find((c) => c.type === "start" && c.entryId === entryId);
+    if (start && start.syncedAt === null && start.failedAt === null) return { status: "waiting" };
+    if (start?.syncedAt != null && start.resolvedEntryId) return { status: "known", entryId: start.resolvedEntryId };
+    return { status: "lost" };
+  }
+
+  /** Drop many captures in one pass and one save. Local files stay: the Screenshots page shows them. */
+  removeScreenshots(ids: ReadonlySet<string>): void {
+    if (ids.size === 0) return;
+    this.data.screenshots = this.data.screenshots.filter((s) => !ids.has(s.id));
+    this.scheduleSave();
   }
 
   /** Remember the slot a presign returned, so retries stop asking for new ones. */
@@ -301,6 +338,7 @@ export class SqliteQueue {
 
     const oldEntryId = cmd.entryId;
     cmd.syncedAt = Date.now();
+    if (resolvedEntryId) cmd.resolvedEntryId = resolvedEntryId;
     this.lastTimerCommandSyncedMonoValue = performance.now();
 
     // Propagate real server entry ID to subsequent commands that had the local placeholder
