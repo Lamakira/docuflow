@@ -124,9 +124,10 @@ describe("a capture on a placeholder id", () => {
     capture(E1);
 
     const down = makeApi({ startTimer: vi.fn(async () => { throw offline(); }) });
-    await cycles(down, 2);
+    const first = await cycles(down, 2);
     expect(presigned(down)).toEqual([E1, E1]);
     expect(queue.pendingScreenshotCount()).toBe(1);
+    first.stop();
 
     const up = makeApi();
     await cycles(up, 2);
@@ -217,18 +218,12 @@ describe("a capture the server can never take", () => {
 });
 
 describe("a capture the server may take later", () => {
-  it.each([
-    ["the Timer is paused", () => refusal(409, "time entry is paused", "paused")],
-    ["the network is down", () => offline()],
-    ["the server answers 429", () => refusal(429, "Too many requests")],
-    ["the server answers 500", () => refusal(500, "Internal error")],
-    ["a sleeping host answers 404 from a page", () => refusal(404, "Server error (HTTP 404). Please try again.")],
-  ])("stays queued when %s", async (_why, error) => {
+  it("stays queued after a server error, counting the try", async () => {
     capture(E1);
-    const api = makeApi({ presignScreenshot: vi.fn(async () => { throw error(); }) });
+    const api = makeApi({ presignScreenshot: vi.fn(async () => { throw refusal(500, "Internal error"); }) });
     await cycles(api);
     expect(api.presignScreenshot).toHaveBeenCalledTimes(1);
-    expect(queue.pendingScreenshotCount()).toBe(1);
+    expect(queue.getAllScreenshots().map((c) => c.attemptCount)).toEqual([1]);
   });
 
   it("stays queued when its local file cannot be read for now", async () => {
@@ -364,5 +359,164 @@ describe("the queue while a send is awaited", () => {
     });
     await cycles(api);
     expect(queue.getAllScreenshots().map((c) => c.id)).toEqual([during]);
+  });
+});
+
+describe("an outage, a pause or an unavailable server", () => {
+  it("keeps a capture through 30 minutes without network, and sends it when the network is back", async () => {
+    capture(E1);
+    let down = true;
+    const api = makeApi({
+      presignScreenshot: vi.fn(async () => {
+        if (down) throw offline();
+        return { screenshotId: "slot", uploadURL: "/upload", expiresAt: "" };
+      }),
+    });
+    const sync = await cycles(api, 60);
+    expect(queue.pendingScreenshotCount()).toBe(1);
+    down = false;
+    await cycles(api, 3, sync);
+    expect(queue.pendingScreenshotCount()).toBe(0);
+  });
+
+  it("keeps a capture while its Timer is paused for an hour, sends it when resumed, and does not hold up another Timer's older capture", async () => {
+    capture(E1);
+    capture(E2); // the paused Timer's capture is the newest
+    let paused = true;
+    const presignScreenshot = vi.fn(async (data: { timeEntryId: string }) => {
+      if (paused && data.timeEntryId === E2) throw refusal(409, "time entry is paused", "paused");
+      return { screenshotId: `slot-${data.timeEntryId}`, uploadURL: "/upload", expiresAt: "" };
+    });
+    const api = makeApi({ presignScreenshot });
+    const sync = await cycles(api);
+    expect(presigned(api)).toEqual([E2, E1]); // the older one went out in the same cycle
+    expect(queue.pendingScreenshotCount()).toBe(1);
+
+    await cycles(api, 119, sync);
+    expect(queue.pendingScreenshotCount()).toBe(1);
+    paused = false;
+    await cycles(api, 3, sync);
+    expect(queue.pendingScreenshotCount()).toBe(0);
+  });
+
+  it("costs one presign a minute for a paused Timer with several captures", async () => {
+    for (let i = 0; i < 4; i++) capture(E2);
+    const at: number[] = [];
+    const api = makeApi({
+      presignScreenshot: vi.fn(async () => {
+        at.push(Date.now());
+        throw refusal(409, "time entry is paused", "paused");
+      }),
+    });
+    await cycles(api, 10);
+    expect(at.length).toBeGreaterThanOrEqual(4);
+    for (let i = 1; i < at.length; i++) expect(at[i] - at[i - 1]).toBeGreaterThanOrEqual(60_000);
+    expect(queue.pendingScreenshotCount()).toBe(4);
+  });
+});
+
+describe("a host that cannot answer, through the real ApiClient", () => {
+  const html = (status: number) => () =>
+    new Response("<html>Starting up</html>", { status, headers: { "content-type": "text/html" } });
+  const okSlot = () => Response.json({ screenshotId: "slot-1", uploadURL: "/upload/1" });
+
+  function stubHost(over: { refresh?: () => Response; presign?: () => Response; upload?: () => Response; confirm?: () => Response }) {
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+      const pathname = new URL(String(input)).pathname;
+      if (pathname.endsWith("/auth/refresh")) {
+        return (over.refresh ?? (() => Response.json({ accessToken: "t", expiresAt: new Date(Date.now() + 3_600_000).toISOString() })))();
+      }
+      if (pathname.endsWith("/screenshots/presign")) return (over.presign ?? okSlot)();
+      if (pathname.startsWith("/upload/")) return (over.upload ?? (() => new Response(null, { status: 200 })))();
+      if (pathname.endsWith("/screenshots/confirm")) return (over.confirm ?? (() => Response.json({ ok: true })))();
+      throw new Error(`unexpected ${pathname}`);
+    }));
+  }
+
+  it.each([
+    ["the server answers 429", { presign: () => Response.json({ message: "Too many requests" }, { status: 429 }) }],
+    ["the server answers 502", { presign: () => Response.json({ message: "Bad gateway" }, { status: 502 }) }],
+    ["the server answers 503", { presign: () => Response.json({ message: "Unavailable" }, { status: 503 }) }],
+    ["a sleeping host answers 404 with a page", { presign: html(404) }],
+    ["the upload cannot reach the server", { upload: () => { throw new TypeError("fetch failed"); } }],
+    ["the upload answers 502", { upload: () => Response.json({ message: "Bad gateway" }, { status: 502 }) }],
+    ["the presign answers 200 with a page", { presign: html(200) }],
+    ["the confirm answers 200 with a page", { confirm: html(200) }],
+    ["the token refresh answers 503 with a page", { refresh: html(503) }],
+    ["the token refresh answers 200 with a page", { refresh: html(200) }],
+  ])("keeps the capture through 14 cycles when %s", async (_why, over) => {
+    capture(E1);
+    stubHost(over);
+    await cycles(new ApiClient(store), 14);
+    expect(queue.pendingScreenshotCount()).toBe(1);
+    expect(queue.getAllScreenshots()[0].attemptCount).toBe(0);
+  });
+});
+
+describe("a capture that keeps failing", () => {
+  it("is dropped after 5 server errors", async () => {
+    capture(E1);
+    const api = makeApi({ presignScreenshot: vi.fn(async () => { throw refusal(500, "Internal error"); }) });
+    await cycles(api, 30);
+    expect(api.presignScreenshot).toHaveBeenCalledTimes(5);
+    expect(queue.pendingScreenshotCount()).toBe(0);
+  });
+
+  it("does not starve an older capture when the host always fails on it", async () => {
+    const older = capture(E2);
+    capture(E1);
+    const api = makeApi({
+      uploadScreenshot: vi.fn(async (url: string) => {
+        if (url === "/upload/1") throw refusal(502, "Bad gateway");
+      }),
+    });
+    await cycles(api, 6);
+    expect(queue.getAllScreenshots().map((c) => c.id)).not.toContain(older);
+    expect(queue.pendingScreenshotCount()).toBe(1);
+  });
+});
+
+describe("a placeholder resolved through its start", () => {
+  it("takes the siblings of a stopped Time Entry, whichever id they were queued with", async () => {
+    startCommand("c1", "local-a");
+    const first = await cycles(makeApi({ startTimer: vi.fn(async () => ({ id: E1 })) }));
+    first.stop();
+    capture("local-a");
+    capture(E1);
+    const presignScreenshot = vi.fn(async () => { throw refusal(409, "stopped", "stopped"); });
+    await cycles(makeApi({ presignScreenshot }));
+    expect(presignScreenshot).toHaveBeenCalledTimes(1);
+    expect(queue.pendingScreenshotCount()).toBe(0);
+  });
+
+  it("is removed when its start synced under an older agent, which did not keep the real id", async () => {
+    startCommand("c1", "local-a");
+    queue.markTimerCommandSynced("c1"); // no resolved id
+    capture("local-a");
+    capture(E1);
+    const api = makeApi();
+    await cycles(api, 2);
+    expect(presigned(api)).toEqual([E1]);
+    expect(queue.pendingScreenshotCount()).toBe(0);
+  });
+});
+
+describe("a token that expires between tries, through the real ApiClient", () => {
+  it("still tells a stopped Time Entry from the 401 retry", async () => {
+    capture(E1);
+    let first = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+      const pathname = new URL(String(input)).pathname;
+      if (pathname.endsWith("/auth/refresh")) {
+        return Response.json({ accessToken: "t", expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+      }
+      if (first) {
+        first = false;
+        return Response.json({ message: "Token expired" }, { status: 401 });
+      }
+      return Response.json({ message: "stopped", entryStatus: "stopped" }, { status: 409 });
+    }));
+    await cycles(new ApiClient(store));
+    expect(queue.pendingScreenshotCount()).toBe(0);
   });
 });

@@ -345,7 +345,9 @@ sync_state
 7. Repeat for pending_screenshots (presign → upload → confirm), newest first:
    a capture whose Timer has not reached the server yet is set aside, and one
    that can never be sent (Time Entry stopped or gone, local file gone) is
-   removed, so neither holds up the others
+   removed, so neither holds up the others. A paused Timer, an outage or a busy
+   host postpones a capture without counting a try; any other failure counts,
+   and the fifth removes it
 ```
 
 ### Compaction

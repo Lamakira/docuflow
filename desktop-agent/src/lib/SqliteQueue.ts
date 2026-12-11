@@ -252,6 +252,16 @@ export class SqliteQueue {
     return { status: "lost" };
   }
 
+  /** Try these captures again later without counting it against them: the failure was not theirs. */
+  postponeScreenshots(ids: ReadonlySet<string>, delayMs: number): void {
+    if (ids.size === 0) return;
+    const at = Date.now() + delayMs;
+    for (const s of this.data.screenshots) {
+      if (ids.has(s.id)) s.nextRetryAt = at;
+    }
+    this.scheduleSave();
+  }
+
   /** Drop many captures in one pass and one save. Local files stay: the Screenshots page shows them. */
   removeScreenshots(ids: ReadonlySet<string>): void {
     if (ids.size === 0) return;

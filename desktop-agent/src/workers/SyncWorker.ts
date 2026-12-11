@@ -14,6 +14,7 @@
 import { ApiClient, PLAN_UPGRADE_REQUIRED } from "../lib/ApiClient";
 import { SqliteQueue, type PendingScreenshot, type PendingTimerCommand } from "../lib/SqliteQueue";
 import { AgentStore } from "../lib/AgentStore";
+import { captureFailure } from "../lib/captureFailure";
 import { timerCommandFailure } from "../lib/timerCommandFailure";
 import fs from "fs";
 
@@ -22,6 +23,9 @@ const MAX_BACKOFF_MS = 5 * 60_000;
 const BASE_BACKOFF_MS = 5_000;
 const BATCH_SIZE = 50;
 const MAX_SCREENSHOT_ATTEMPTS = 5;
+/** How long a capture waits after an outage or a pause. Longer than a cycle on purpose:
+ *  one capture the host keeps failing on must leave every other cycle to the others. */
+const UNAVAILABLE_RETRY_MS = 60_000;
 /** The server allows 10 requests a minute per address under /api/agent/screenshots/.
  *  A sent capture costs three, so two presigns is at most four a cycle, eight a minute. */
 const MAX_PRESIGNS_PER_CYCLE = 2;
@@ -266,10 +270,10 @@ export class SyncWorker {
       this.lastWaitingLogged = 0;
       return;
     }
-    const pass: ScreenshotPass = { removed: new Set(), reasons: new Map(), metas: new Map(), presigns: 0 };
+    const pass: ScreenshotPass = { removed: new Set(), skipped: new Set(), reasons: new Map(), metas: new Map(), presigns: 0 };
     try {
       for (const capture of ready) {
-        if (pass.removed.has(capture.id)) continue;
+        if (pass.removed.has(capture.id) || pass.skipped.has(capture.id)) continue;
         const outcome = await this.drainCapture(capture, pass);
         if (outcome === "stop") break;
       }
@@ -294,7 +298,7 @@ export class SyncWorker {
     const entry = this.queue.resolveEntryId(meta.timeEntryId);
     if (entry.status === "waiting") return "next";
     if (entry.status === "lost") {
-      this.dropCapture(pass, capture.id, "its Timer never reached the server");
+      this.dropCapture(pass, capture.id, "its Timer's real id is unknown");
       return "next";
     }
     if (capture.attemptCount >= MAX_SCREENSHOT_ATTEMPTS) {
@@ -338,6 +342,8 @@ export class SyncWorker {
           keyboardCount: meta.keyboardCount ?? null,
           mouseCount: meta.mouseCount ?? null,
         });
+        // A sleeping host can answer 200 with a page, which the client reads as nothing.
+        if (!slot?.screenshotId || !slot?.uploadURL) throw hostAnsweredNothing("presign");
         stage = "upload";
       }
       this.queue.recordScreenshotSlot(capture.id, slot.screenshotId, slot.uploadURL);
@@ -346,7 +352,8 @@ export class SyncWorker {
       const imageBuffer = await fs.promises.readFile(capture.filePath);
       await this.apiClient.uploadScreenshot(slot.uploadURL, imageBuffer);
 
-      await this.apiClient.confirmScreenshot({ screenshotId: slot.screenshotId, deviceId });
+      const confirmed = await this.apiClient.confirmScreenshot({ screenshotId: slot.screenshotId, deviceId });
+      if (confirmed?.ok !== true) throw hostAnsweredNothing("confirm");
 
       this.queue.markScreenshotSent(capture.id);
       // Keep local file so the Screenshots page can display it.
@@ -361,10 +368,23 @@ export class SyncWorker {
         this.dropCapture(pass, capture.id, `not in the Plan: ${error.message}`);
         return "next";
       }
-      const refusal = stage === "presign" ? entryRefusal(error) : null;
-      if (refusal) {
-        this.dropCapturesOfEntry(pass, capture, entry.entryId, refusal);
+      const failure = captureFailure(error, stage === "presign");
+      if (failure.kind === "refused") {
+        this.dropCapturesOfEntry(pass, capture, entry.entryId, failure.reason);
         return "next";
+      }
+      if (failure.kind === "paused") {
+        // Its Timer runs again some day: wait, and let the other Timers' captures go on.
+        const waiting = new Set([capture.id, ...this.slotlessCapturesOfEntry(pass, entry.entryId).map((c) => c.id)]);
+        this.queue.postponeScreenshots(waiting, UNAVAILABLE_RETRY_MS);
+        for (const id of waiting) pass.skipped.add(id);
+        console.log(`[SyncWorker] ${waiting.size} capture(s) kept for retry: their Time Entry is paused`);
+        return "next";
+      }
+      if (failure.kind === "unavailable") {
+        this.queue.postponeScreenshots(new Set([capture.id]), UNAVAILABLE_RETRY_MS);
+        console.log(`[SyncWorker] Capture not sent, kept for retry: ${error.message}`);
+        return "stop";
       }
       const backoff = Math.min(
         BASE_BACKOFF_MS * Math.pow(2, capture.attemptCount),
@@ -411,13 +431,18 @@ export class SyncWorker {
    */
   private dropCapturesOfEntry(pass: ScreenshotPass, refused: PendingScreenshot, entryId: string, reason: string): void {
     this.dropCapture(pass, refused.id, reason);
-    for (const other of this.queue.getAllScreenshots()) {
-      if (pass.removed.has(other.id) || (other.screenshotId && other.uploadURL)) continue;
+    for (const other of this.slotlessCapturesOfEntry(pass, entryId)) this.dropCapture(pass, other.id, reason);
+  }
+
+  /** Queued captures of this Time Entry that hold no slot yet, ready or not (a slot holder can still upload). */
+  private slotlessCapturesOfEntry(pass: ScreenshotPass, entryId: string): PendingScreenshot[] {
+    return this.queue.getAllScreenshots().filter((other) => {
+      if (pass.removed.has(other.id) || (other.screenshotId && other.uploadURL)) return false;
       const meta = this.captureMeta(other, pass);
-      if (!meta) continue;
+      if (!meta) return false;
       const entry = this.queue.resolveEntryId(meta.timeEntryId);
-      if (entry.status === "known" && entry.entryId === entryId) this.dropCapture(pass, other.id, reason);
-    }
+      return entry.status === "known" && entry.entryId === entryId;
+    });
   }
 
   /** Logged when the count changes, so an outage does not write a line every cycle. */
@@ -451,17 +476,14 @@ interface CaptureMeta {
 /** What one drain of the screenshot queue has seen and decided so far. */
 interface ScreenshotPass {
   removed: Set<string>;
+  /** Postponed during this pass: the ready list still holds them. */
+  skipped: Set<string>;
   reasons: Map<string, number>;
   metas: Map<string, CaptureMeta | null>;
   presigns: number;
 }
 
-/** Why the server refused a Time Entry for good, or null when a retry may work. */
-function entryRefusal(error: any): string | null {
-  if (error?.status === 409 && error?.entryStatus === "stopped") return "its Time Entry is stopped";
-  // Exact text: a sleeping or deploying host answers 404 too, from a page that says something else.
-  if (error?.status === 404 && /^Time entry not found$/i.test(String(error.message ?? "").trim())) {
-    return "its Time Entry is gone";
-  }
-  return null;
+/** The host answered 200 without the answer: it is not the app that replied, so the capture may be tried again. */
+function hostAnsweredNothing(step: string): Error {
+  return Object.assign(new Error(`The server did not answer the ${step}`), { temporary: true });
 }
