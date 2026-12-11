@@ -83,6 +83,15 @@ export interface TaskSummary {
   durationToday?: number;
 }
 
+/**
+ * `{ temporary: true }` when the host, not the app, answered: it is overloaded
+ * (429, 502-504), or asleep or deploying, which answers from an HTML page (404 or 5xx).
+ */
+function temporaryTag(status: number, jsonBody: boolean): { temporary?: true } {
+  const host = status === 429 || status === 502 || status === 503 || status === 504;
+  return host || (!jsonBody && (status === 404 || status >= 500)) ? { temporary: true } : {};
+}
+
 export class ApiClient {
   private store: AgentStore;
   private accessToken: string | null = null;
@@ -432,10 +441,19 @@ export class ApiClient {
       headers["Authorization"] = `Bearer ${this.accessToken}`;
     }
 
-    const res = await fetch(fullURL, { method: "PUT", headers, body: imageBuffer as unknown as BodyInit });
+    let res: Response;
+    try {
+      res = await fetch(fullURL, { method: "PUT", headers, body: imageBuffer as unknown as BodyInit });
+    } catch (error) {
+      throw Object.assign(error instanceof Error ? error : new Error(String(error)), { code: NETWORK_UNAVAILABLE });
+    }
     if (!res.ok) {
+      const isJson = (res.headers.get("content-type") ?? "").includes("application/json");
       const body = await res.json().catch(() => ({ message: res.statusText }));
-      throw new Error(`Screenshot upload failed: ${res.status} — ${body.message ?? res.statusText}`);
+      throw Object.assign(new Error(`Screenshot upload failed: ${res.status} — ${body.message ?? res.statusText}`), {
+        status: res.status,
+        ...temporaryTag(res.status, isJson),
+      });
     }
   }
 
@@ -514,8 +532,13 @@ export class ApiClient {
 
       if (retry.status === 403) await this.throwForbidden(retry, path, init);
       if (!retry.ok) {
+        const retryIsJson = (retry.headers.get("content-type") ?? "").includes("application/json");
         const data = await retry.json().catch(() => ({ message: retry.statusText }));
-        throw Object.assign(new Error(data.message || `Request failed: ${retry.status}`), { status: retry.status });
+        throw Object.assign(new Error(data.message || `Request failed: ${retry.status}`), {
+          status: retry.status,
+          entryStatus: data.entryStatus,
+          ...temporaryTag(retry.status, retryIsJson),
+        });
       }
       return retry.json().catch(() => null);
     }
@@ -525,10 +548,17 @@ export class ApiClient {
     if (!res.ok) {
       const ct = res.headers.get("content-type") ?? "";
       if (!ct.includes("application/json")) {
-        throw Object.assign(new Error(`Server error (HTTP ${res.status}). Please try again.`), { status: res.status });
+        throw Object.assign(new Error(`Server error (HTTP ${res.status}). Please try again.`), {
+          status: res.status,
+          ...temporaryTag(res.status, false),
+        });
       }
       const data = await res.json().catch(() => ({ message: res.statusText }));
-      throw Object.assign(new Error(data.message || `Request failed: ${res.status}`), { status: res.status });
+      throw Object.assign(new Error(data.message || `Request failed: ${res.status}`), {
+        status: res.status,
+        entryStatus: data.entryStatus,
+        ...temporaryTag(res.status, true),
+      });
     }
 
     return res.json().catch(() => null);
@@ -591,10 +621,13 @@ export class ApiClient {
       if (res.status === 401 || res.status === 403) {
         this.onRevoke?.();
       }
-      throw new Error(msg);
+      throw Object.assign(new Error(msg), temporaryTag(res.status, (res.headers.get("content-type") ?? "").includes("application/json")));
     }
 
-    const { accessToken, expiresAt } = await res.json();
+    // A sleeping host can answer 200 with a page, so there is no token to read.
+    const { accessToken, expiresAt } = await res.json().catch(() => {
+      throw Object.assign(new Error("Token refresh answered without a token"), { temporary: true });
+    });
     this.accessToken = accessToken;
     this.tokenExpiresAt = new Date(expiresAt).getTime();
     console.log("[ApiClient] auth.refresh.success");
