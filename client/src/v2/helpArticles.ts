@@ -9,6 +9,7 @@
 
 import type { LucideIcon } from "lucide-react";
 import { Activity, FolderKanban, MessageCircleQuestion, Monitor, Rocket, Shield, Timer } from "lucide-react";
+import { flags } from "../lib/featureFlags";
 
 export type HelpBlock =
   | { kind: "p"; text: string }
@@ -75,13 +76,17 @@ export const HELP_ARTICLES: HelpArticle[] = [
       },
       {
         id: "search",
-        title: "Search and Ask DocuFlow",
+        title: flags.askDocuflow ? "Search and Ask DocuFlow" : "Search",
         blocks: [
           { kind: "p", text: "Search sits at the top of every page. Press / to jump to it from anywhere." },
-          {
-            kind: "p",
-            text: "Ask DocuFlow, next to it, answers questions about your work. It only uses the Projects you can see.",
-          },
+          ...(flags.askDocuflow
+            ? [
+                {
+                  kind: "p" as const,
+                  text: "Ask DocuFlow, next to it, answers questions about your work. It only uses the Projects you can see.",
+                },
+              ]
+            : []),
         ],
       },
       {

@@ -22,6 +22,7 @@
  *   desktopWidget        Floating always-on-top timer widget in Electron
  *   screenshotCompression  WebP compression on screenshot upload (server-side)
  *   webAppV2             Parallel v2 authenticated chrome (ADR-0003, #171)
+ *   askDocuflow          Ask DocuFlow button, panel and help text in the v2 chrome (temporary)
  */
 
 interface FlagDef {
@@ -53,6 +54,13 @@ export const FLAG_DEFS = {
     dev: true,
     prod: true,
     description: "Parallel v2 authenticated chrome — Today, rail, command bar",
+  },
+  askDocuflow: {
+    // Off everywhere until Ask answers from every record it names and its panel is finished.
+    // Temporary: delete this flag and its reads when the feature is complete.
+    dev: false,
+    prod: false,
+    description: "Ask DocuFlow button, panel and help text in the v2 chrome",
   },
 } satisfies Record<string, FlagDef>;
 

@@ -17,6 +17,7 @@ import { isStandingRefusal, notify } from "./notify";
 import { V2FilterSelect } from "./V2Select";
 import type { AccessLevel } from "@shared/documentAccess";
 import { V2EmptyLine } from "./V2EmptyState";
+import { flags } from "@/lib/featureFlags";
 
 const WORKSPACE_MEMBERSHIPS_PATH = "/api/workspace/memberships";
 
@@ -95,7 +96,11 @@ export function V2ManageAccessDialog({
         onOpenChange(next);
       }}
       title={model?.title ?? "Manage access"}
-      description="Choose who in this Workspace can find and open it. A Member without access never sees it anywhere: the register, search, previews, links, or Ask DocuFlow."
+      description={
+        flags.askDocuflow
+          ? "Choose who in this Workspace can find and open it. A Member without access never sees it anywhere: the register, search, previews, links, or Ask DocuFlow."
+          : "Choose who in this Workspace can find and open it. A Member without access never sees it anywhere: the register, search, previews, or links."
+      }
       submitLabel="Save access"
       pending={save.isPending}
       canSubmit={Boolean(model?.canSave)}

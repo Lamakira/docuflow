@@ -22,6 +22,7 @@ import { useRecordLabel, useRecordRoot } from "./useRecordLabel";
 import { useV2Chrome } from "./V2Shell";
 import { V2EmptyLine, V2LoadFailed } from "./V2EmptyState";
 import { Button } from "@/components/ui/button";
+import { flags } from "@/lib/featureFlags";
 
 const SEARCH_MOTION = motionForSurface("search-overlay").enterExit;
 
@@ -104,10 +105,12 @@ export function V2CommandBar({
 
         <V2TimerChip workspaceLabel={timerWorkspaceLabel} />
 
-        <Button variant="outline" type="button" data-testid="v2-ask" aria-expanded={panel === "ask"} aria-haspopup="dialog" onClick={() => onPanel(selectCommandPanel(panel, "ask"))} className="df-btn">
-          <SparkleIcon />
-          <span className="df-command-label">Ask DocuFlow</span>
-        </Button>
+        {flags.askDocuflow ? (
+          <Button variant="outline" type="button" data-testid="v2-ask" aria-expanded={panel === "ask"} aria-haspopup="dialog" onClick={() => onPanel(selectCommandPanel(panel, "ask"))} className="df-btn">
+            <SparkleIcon />
+            <span className="df-command-label">Ask DocuFlow</span>
+          </Button>
+        ) : null}
 
         <V2NotificationsButton
           variant="command"

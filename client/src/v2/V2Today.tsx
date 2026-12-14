@@ -37,6 +37,7 @@ import { Button } from "@/components/ui/button";
 import { SkeletonLines, SkeletonRows, SkeletonSubhead } from "./V2Skeleton";
 import { V2CompactEmpty } from "./V2EmptyState";
 import { V2PageHead } from "./V2PageHead";
+import { flags } from "@/lib/featureFlags";
 
 type ProjectsResponse = { data: CrmProjectWithDetails[]; total?: number };
 type TimeStats = {
@@ -590,7 +591,7 @@ export function V2TodayPage() {
         </section>
       </div>
       </div>
-      {layout.actionBar ? <TodayActionBar onAsk={() => openPanel("ask")} /> : null}
+      {layout.actionBar && flags.askDocuflow ? <TodayActionBar onAsk={() => openPanel("ask")} /> : null}
     </div>
   );
 }
