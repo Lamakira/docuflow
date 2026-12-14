@@ -16,6 +16,7 @@ import { isAuthenticated, getUserId } from "./auth";
 import { config } from "./config";
 import { agentProtocolHandshake, allowAgentProtocol, declaredAgentProtocolVersion } from "./agentProtocol";
 import { MAX_SIMULTANEOUS_TIMERS } from "@shared/schema";
+import { ENTRY_ALREADY_STOPPED } from "@shared/timerRefusals";
 import { readStartMode, sendStartRefusal, startModePayload } from "./timerStartHttp";
 import { namedActiveTimers } from "./activeTimers";
 import { issueAccessToken, verifyAccessToken } from "./desktopTokens";
@@ -1223,7 +1224,7 @@ export function registerAgentRoutes(app: Express): void {
 
       if (!entry) return res.status(404).json({ message: "Time entry not found" });
       if (entry.userId !== userId) return res.status(403).json({ message: "Not authorized" });
-      if (entry.status === "stopped") return res.status(400).json({ message: "Entry is already stopped" });
+      if (entry.status === "stopped") return res.status(400).json({ message: ENTRY_ALREADY_STOPPED });
 
       const now = new Date();
       const claim = agentClaim(req.body, now);
