@@ -6,6 +6,7 @@ import { useToast } from "@/hooks/use-toast";
 import { MultiTabCoordinator, type TabRole, type TimeTrackingSyncPayload } from "@/lib/MultiTabCoordinator";
 import { ScreenCaptureWebService } from "@/lib/ScreenCaptureWebService";
 import type { TimeEntry, CrmProjectWithDetails, Task } from "@shared/schema";
+import { isAlreadyStopped } from "@shared/timerRefusals";
 
 /** The active entry as `GET /api/time-tracking/active` serves it. */
 type ActiveTimeEntry = TimeEntry & { taskAccumulatedToday?: number };
@@ -181,6 +182,8 @@ export function TimeTrackerProvider({ children, report }: { children: ReactNode;
   function reportFailure(command: "pause" | "resume" | "stop", err: unknown) {
     const message = err instanceof Error && err.message ? err.message : `Failed to ${command} timer`;
     notify.failure(`Could not ${command} the timer`, message);
+    // A refusal often means the screen is behind the server: read the Timers again rather than wait for the next poll.
+    return invalidateAll();
   }
 
   const pauseMutation = useMutation({
@@ -201,7 +204,13 @@ export function TimeTrackerProvider({ children, report }: { children: ReactNode;
 
   const stopMutation = useMutation({
     mutationFn: async (id: string) => {
-      return apiRequest("POST", `/api/time-tracking/${id}/stop`);
+      try {
+        return await apiRequest("POST", `/api/time-tracking/${id}/stop`);
+      } catch (err) {
+        // Stopped elsewhere (the desktop agent, another tab) before this screen read it again: the stop asked for is done.
+        if (isAlreadyStopped(err)) return null;
+        throw err;
+      }
     },
     onSuccess: (_data, id) => {
       // Another Timer may still run: only the last one to stop ends the capture and the selection.
@@ -251,6 +260,7 @@ export function TimeTrackerProvider({ children, report }: { children: ReactNode;
     onError: (err: unknown) => {
       const message = err instanceof Error && err.message ? err.message : "Failed to stop the timers";
       notify.failure("Could not stop the timers", message);
+      return invalidateAll();
     },
   });
 

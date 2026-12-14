@@ -87,6 +87,7 @@ import { FieldListChangedError, saveOrgSettings } from "./modules/postgresStorag
 import type { ScreenshotListOptions } from "./modules/activity/evidence";
 import { isLowActivityThreshold } from "@shared/activityEvidence";
 import { isIanaTimeZone } from "@shared/timeZone";
+import { ENTRY_ALREADY_STOPPED } from "@shared/timerRefusals";
 import { TASK_NAME_MAX, planTaskBatch } from "@shared/taskBatch";
 import mammoth from "mammoth";
 import { 
@@ -4892,7 +4893,7 @@ Instructions:
         return res.status(403).json({ message: "Not authorized" });
       } 
       if (entry.status === "stopped") {
-        return res.status(400).json({ message: "Entry is already stopped" });
+        return res.status(400).json({ message: ENTRY_ALREADY_STOPPED });
       }
 
       const now = new Date();
