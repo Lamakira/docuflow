@@ -45,6 +45,7 @@ import {
   type WorkspaceAssurance,
 } from "./supportAccess";
 import { chooserInvitationRows, workspaceEntry, type MembershipsResponse, type PendingInvitationOption } from "./workspace";
+import { flags } from "@/lib/featureFlags";
 import "./tokens.css";
 
 const RAIL_DESTINATION_MOTION = motionForSurface("rail-destination").enterExit;
@@ -173,6 +174,7 @@ export function V2Shell({ children }: { children: React.ReactNode }) {
   const chrome = useMemo(
     () => ({
       openPanel: (next: V2CommandPanel) => {
+        if (next === "ask" && !flags.askDocuflow) return;
         setNavOpen(false);
         setPanel((current) => selectCommandPanel(current, next));
       },
@@ -205,6 +207,7 @@ export function V2Shell({ children }: { children: React.ReactNode }) {
   const onNewWorkspace = location === "/workspaces/new";
 
   function selectPanel(next: V2CommandPanel | null) {
+    if (next === "ask" && !flags.askDocuflow) return;
     setNavOpen(false);
     setPanel(next);
   }

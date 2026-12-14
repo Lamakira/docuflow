@@ -11,6 +11,7 @@ import { emptyKindOf, emptyModelOf, type EmptyModel } from "./emptyState";
 import { memberName } from "./today";
 import { MONTHS } from "./dates";
 import { sentenceCase } from "./text";
+import { flags } from "../lib/featureFlags";
 
 export type LibraryPerson = {
   firstName?: string | null;
@@ -568,8 +569,9 @@ function folderPreview(folder: LibraryFolder, children: LibraryDocument[], subfo
   };
 }
 
-const HIDDEN_ELSEWHERE =
-  "A Member without access never meets a closed item in this register, search results, previews, direct links, or Ask DocuFlow answers.";
+const HIDDEN_ELSEWHERE = flags.askDocuflow
+  ? "A Member without access never meets a closed item in this register, search results, previews, direct links, or Ask DocuFlow answers."
+  : "A Member without access never meets a closed item in this register, search results, previews, or direct links.";
 
 const FOLDER_ACCESS_COPY: Record<AccessLevel, string> = {
   [ACCESS_EVERYONE]: `Everyone in this Workspace can view this Folder. An item inside can be restricted further. ${HIDDEN_ELSEWHERE}`,

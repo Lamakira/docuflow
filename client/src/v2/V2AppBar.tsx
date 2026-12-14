@@ -4,6 +4,7 @@ import { SearchOverlay } from "./V2CommandBar";
 import { V2NotificationsButton } from "./V2NotificationsButton";
 import { selectCommandPanel } from "./chrome";
 import { workspaceInitials, type V2CommandPanel } from "./presentation";
+import { flags } from "@/lib/featureFlags";
 
 type V2AppBarProps = {
   workspaceName: string;
@@ -53,17 +54,19 @@ export function V2AppBar({ workspaceName, panel, onPanel, onMenu, navOpen = fals
         >
           <SearchIcon />
         </button>
-        <button
-          type="button"
-          className="df-app-icon"
-          data-testid="v2-ask"
-          aria-label="Ask DocuFlow"
-          aria-expanded={panel === "ask"}
-          aria-haspopup="dialog"
-          onClick={() => onPanel(selectCommandPanel(panel, "ask"))}
-        >
-          <SparkleIcon />
-        </button>
+        {flags.askDocuflow ? (
+          <button
+            type="button"
+            className="df-app-icon"
+            data-testid="v2-ask"
+            aria-label="Ask DocuFlow"
+            aria-expanded={panel === "ask"}
+            aria-haspopup="dialog"
+            onClick={() => onPanel(selectCommandPanel(panel, "ask"))}
+          >
+            <SparkleIcon />
+          </button>
+        ) : null}
         <V2NotificationsButton
           variant="app"
           open={panel === "notifications"}
