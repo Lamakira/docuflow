@@ -210,15 +210,15 @@ describe("late captures (#426)", () => {
     expectOutside(await presign(device, entryId, ago(70)), "stopped");
   });
 
-  it("refuses a capture taken in a recorded pause even though the entry runs again", async () => {
+  // A resume, like a start, takes effect when the server receives it: a Timer
+  // resumed offline has captures inside the pause the server recorded.
+  it("takes a capture from a recorded pause while the entry runs again", async () => {
     const { device, entryId } = await tracking();
     await startedAgo(entryId, 60);
     await act(device, entryId, "pause", ago(40));
     await act(device, entryId, "resume");
 
-    const res = await presign(device, entryId, ago(35));
-    expect(res.status).toBe(409);
-    expect(res.body).toMatchObject({ entryStatus: "running", reason: "captured_outside_running_time" });
+    expect((await presign(device, entryId, ago(35))).status).toBe(200);
     expect((await presign(device, entryId, ago(50))).status).toBe(200);
     expect((await presign(device, entryId, ago(70))).status).toBe(200);
   });

@@ -23,11 +23,10 @@ export const CAPTURED_IN_FUTURE = "captured_in_future";
 /**
  * #426: a capture is judged by when it was taken, not by the entry's status at
  * upload time. Returns why it is refused, or null. Never later than `now` plus
- * a clock skew. A running entry takes anything from before its start (agent
- * starts take effect at receipt) and refuses only a recorded pause; any other
- * entry needs `capturedAt` (inclusive) inside a running interval. The span is
- * not `timeEntrySpan`: for a paused or stale entry that one ends at
- * `lastActivityAt`, which a back-dated pause can precede.
+ * a clock skew. A running entry takes anything else (agent starts and resumes
+ * take effect at receipt); any other entry needs `capturedAt` (inclusive)
+ * inside a running interval. The span is not `timeEntrySpan`, whose end for a
+ * stale entry is its last heartbeat.
  */
 export function captureRefusal(
   entry: EntryWindow,
@@ -39,21 +38,15 @@ export function captureRefusal(
   if (Number.isNaN(t)) return CAPTURED_OUTSIDE_RUNNING_TIME;
   if (t > now.getTime() + CAPTURE_CLOCK_SKEW_MS) return CAPTURED_IN_FUTURE;
 
+  // Agent starts and resumes take effect at receipt: a Timer started or resumed
+  // offline has captures before its start or inside its last recorded pause.
+  if (entry.status === "running") return null;
+
   // An entry started before Timer Commands existed has no start command of its own.
   const read =
     commands.length > 0 && commands[0].kind !== "start" && commands[0].kind !== "resume"
       ? [{ kind: "start", at: entry.startTime }, ...commands]
       : commands;
-
-  if (entry.status === "running") {
-    if (t < entry.startTime.getTime() || read.length === 0) return null;
-    const end = new Date(now.getTime() + CAPTURE_CLOCK_SKEW_MS);
-    return runningIntervals({ start: entry.startTime, end }, read).some(
-      ({ start, end: stop }) => start <= t && t <= stop,
-    )
-      ? null
-      : CAPTURED_OUTSIDE_RUNNING_TIME;
-  }
 
   let end: Date;
   if (read.length > 0) {

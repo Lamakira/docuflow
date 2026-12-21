@@ -200,7 +200,7 @@ export class SyncWorker {
         }
         // Never reached the server — keep it queued and stop draining (FIFO invariant)
         if (failure === "retry") {
-          console.log(`[SyncWorker] timer.${cmd.type} not sent, kept for retry: ${msg}`);
+          console.log(`[SyncWorker] timer.${cmd.type} not sent, kept for retry (${this.queue.pendingTimerCommandCount()} queued): ${msg}`);
           break;
         }
         // Refused — mark failed and stop draining (FIFO invariant)

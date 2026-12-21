@@ -266,14 +266,14 @@ A capture is judged by when it was taken (#426), not by when it arrives: an
 agent that lost the server keeps capturing, and the Member may stop the Timer
 before the connection returns.
 
-- It must fall while its Time Entry ran: on or after `startTime`, at or before
-  `endTime`, outside every pause its Timer Commands record, whatever the
-  entry's status now. An entry with no commands (`legacy`) is judged on
-  `startTime` and `endTime` alone.
-- A running entry also takes captures from before its `startTime`: an agent
-  start takes effect when the server receives it, so a Timer started offline
-  has captures from before it. Once that entry is stopped they fall outside it
-  and are refused, a loss #426 leaves open.
+- A running Time Entry takes it. An agent start or resume takes effect when
+  the server receives it, so a Timer started or resumed offline has captures
+  from before its `startTime` or inside the pause the server recorded.
+- A paused or stopped Time Entry takes it when it falls while the entry ran: on
+  or after `startTime`, at or before `endTime`, outside every pause its Timer
+  Commands record. An entry with no commands (`legacy`) is judged on
+  `startTime` and `endTime` alone. A Timer started or resumed offline and then
+  stopped loses those captures: a loss #426 leaves open.
 - A `capturedAt` more than 5 minutes ahead of the server's clock is refused.
 
 A late capture is evidence attached to time already recorded: it changes

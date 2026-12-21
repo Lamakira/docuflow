@@ -111,7 +111,7 @@ describe("a Timer start whose token refresh fails for a while", () => {
     await cycles(4);
     expect(server.starts).toBe(0);
     expect(queue.pendingTimerCommandCount()).toBe(2);
-    expect(logs).toContain("[SyncWorker] timer.start not sent, kept for retry: Token refresh failed");
+    expect(logs).toContain("[SyncWorker] timer.start not sent, kept for retry (2 queued): Token refresh failed");
 
     server.awake = true;
     await cycles(2);
