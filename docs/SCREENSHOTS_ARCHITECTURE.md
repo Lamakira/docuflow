@@ -11,7 +11,7 @@
 ```
 Desktop Agent
   └─ ScreenCaptureWorker (every 3–5 min, timer running)
-       ├─ desktopCapturer.getSources() → PNG buffer
+       ├─ desktopCapturer.getSources() → JPEG q88 (lower if > 5 MB, #69)
        │    └─ fallback: PowerShell Win32 GDI (if thumbnail empty)
        └─ SqliteQueue.enqueueScreenshot()
              └─ SyncWorker (every 30s)
@@ -58,7 +58,7 @@ idx_screenshots_captured    ON (capturedAt)
 | `GET /api/time-tracking/screenshots` | session | List — filters: userId, timeEntryId, crmProjectId, startDate, endDate, limit (max 100), offset |
 | `GET /api/time-tracking/screenshots/:id/image` | session | Serve binary from GCS (admin or owner) |
 | `POST /api/agent/screenshots/presign` | device token | Create pending record + return uploadURL |
-| `PUT /api/agent/screenshots/upload/:id` | device token | Receive PNG → compress WebP → upload GCS |
+| `PUT /api/agent/screenshots/upload/:id` | device token | Receive JPEG (or PNG from agents before 0.2.11) → compress WebP → upload GCS |
 | `POST /api/agent/screenshots/confirm` | device token | Validate upload complete |
 
 ---
@@ -81,7 +81,7 @@ idx_screenshots_captured    ON (capturedAt)
 
 ```
 Desktop Agent
-  └─ Upload PNG → POST /api/agent/screenshots/presign
+  └─ Upload JPEG → POST /api/agent/screenshots/presign
                       → Server generates GCS signed PUT URL (short TTL)
                       → Agent PUTs directly to GCS (bypass server)  ← future
   OR (current — server-relay, works without public GCS bucket)

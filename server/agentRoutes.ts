@@ -11,6 +11,7 @@ import { randomBytes, createHash } from "crypto";
 import { z } from "zod";
 import { storage } from "./storage";
 import { differenceHash, loadSharp } from "./modules/activity/fingerprint";
+import { RAW_CAPTURE_STORAGE, detectCaptureFormat } from "./modules/activity/captureFormat";
 import { canAccessCrmProject, visibleProjectScope } from "./modules/projects/access";
 import { isAuthenticated, getUserId } from "./auth";
 import { config } from "./config";
@@ -715,7 +716,7 @@ export function registerAgentRoutes(app: Express): void {
   app.put(
     "/api/agent/screenshots/upload/:id",
     isAgentAuthenticated as any,
-    express.raw({ type: ["image/png", "application/octet-stream"], limit: "6mb" }),
+    express.raw({ type: ["image/png", "image/jpeg", "application/octet-stream"], limit: "6mb" }),
     async (req: AgentAuthRequest, res) => {
       try {
         const { id } = req.params;
@@ -723,8 +724,12 @@ export function registerAgentRoutes(app: Express): void {
 
         // Validate Content-Type
         const contentType = req.headers["content-type"] || "";
-        if (!contentType.startsWith("image/png") && !contentType.startsWith("application/octet-stream")) {
-          return res.status(415).json({ message: "Content-Type must be image/png" });
+        if (
+          !contentType.startsWith("image/png") &&
+          !contentType.startsWith("image/jpeg") &&
+          !contentType.startsWith("application/octet-stream")
+        ) {
+          return res.status(415).json({ message: "Content-Type must be image/png or image/jpeg" });
         }
 
         const rawBuffer: Buffer = req.body;
@@ -735,14 +740,10 @@ export function registerAgentRoutes(app: Express): void {
           return res.status(413).json({ message: `Screenshot exceeds 5 MB limit (${(rawBuffer.length / 1024 / 1024).toFixed(1)} MB)` });
         }
 
-        // Verify PNG magic bytes (89 50 4E 47)
-        if (
-          rawBuffer[0] !== 0x89 ||
-          rawBuffer[1] !== 0x50 ||
-          rawBuffer[2] !== 0x4e ||
-          rawBuffer[3] !== 0x47
-        ) {
-          return res.status(415).json({ message: "Not a valid PNG file" });
+        // The bytes decide the format: PNG (89 50 4E 47) or JPEG (FF D8 FF)
+        const format = detectCaptureFormat(rawBuffer);
+        if (!format) {
+          return res.status(415).json({ message: "Not a valid PNG or JPEG file" });
         }
 
         // Verify screenshot record exists and belongs to this user
@@ -754,7 +755,7 @@ export function registerAgentRoutes(app: Express): void {
           return res.status(403).json({ message: "Forbidden" });
         }
 
-        // Compress: resize to max 1920px wide + WebP 75% (falls back to raw PNG if sharp unavailable)
+        // Compress: resize to max 1920px wide + WebP 75% (falls back to the raw bytes if sharp unavailable)
         let imageBuffer: Buffer;
         let imageExt: string;
         let imageMime: string;
@@ -775,8 +776,7 @@ export function registerAgentRoutes(app: Express): void {
           });
         } else {
           imageBuffer = rawBuffer;
-          imageExt = "png";
-          imageMime = "image/png";
+          ({ ext: imageExt, mime: imageMime } = RAW_CAPTURE_STORAGE[format]);
           logInfo("agent.screenshots.compress.skipped", { screenshotId: id, reason: "sharp unavailable" });
         }
 
@@ -794,7 +794,7 @@ export function registerAgentRoutes(app: Express): void {
         // DB storageKey uses /objects/ prefix so getObjectEntityFile() can resolve it
         const storageKey = `/objects/${objectSubPath}`;
         const contentHash = createHash("sha256").update(rawBuffer).digest("hex");
-        // From the original PNG, not the WebP: what the Member saw. Never fails the upload.
+        // From the bytes the agent sent (PNG or JPEG), not the WebP: what the Member saw. Never fails the upload.
         const perceptualHash = await differenceHash(sharpLib, rawBuffer);
         await commitActivityScreenshot({
           jobs: createActivityJobsPort(),

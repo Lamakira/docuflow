@@ -12,6 +12,7 @@
 import { AgentStore } from "./AgentStore";
 import { API_BASE } from "./config";
 import { NETWORK_UNAVAILABLE } from "./timerCommandFailure";
+import { captureContentType } from "./captureImage";
 import {
   AGENT_PROTOCOL_HEADERS,
   PROTOCOL_BELOW_MINIMUM,
@@ -433,7 +434,7 @@ export class ApiClient {
 
     // Server-side upload endpoint requires Bearer token
     const isServerUpload = !uploadURL.startsWith("http") || uploadURL.startsWith(API_BASE);
-    const headers: Record<string, string> = { "Content-Type": "image/png" };
+    const headers: Record<string, string> = { "Content-Type": captureContentType(imageBuffer) };
     if (isServerUpload) {
       // Never sent to a third-party presigned URL.
       Object.assign(headers, AGENT_PROTOCOL_HEADERS);
