@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { CAPTURE_FILE_EXTENSIONS } from "./captureImage";
 
 /**
  * Drop the local copies of captures that were deleted on the web. A capture is
@@ -29,7 +30,7 @@ export async function removeDeletedCaptures(
       const at = typeof sidecar?.capturedAt === "string" ? Date.parse(sidecar.capturedAt) : NaN;
       if (Number.isNaN(at) || !instants.has(at)) continue;
       const base = path.join(dir, file.slice(0, -".json".length));
-      await fs.promises.unlink(`${base}.png`).catch(() => {});
+      for (const ext of CAPTURE_FILE_EXTENSIONS) await fs.promises.unlink(`${base}${ext}`).catch(() => {});
       await fs.promises.unlink(path.join(dir, file)).catch(() => {});
       removed++;
     } catch {

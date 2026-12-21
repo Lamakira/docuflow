@@ -245,6 +245,50 @@ describe("desktop agent screenshots (characterization)", () => {
     expect(image.body.length).toBeGreaterThan(0);
   });
 
+  async function jpegFixture(): Promise<Buffer> {
+    const sharp = (await import("sharp")).default;
+    return sharp({ create: { width: 16, height: 16, channels: 3, background: { r: 200, g: 30, b: 30 } } })
+      .jpeg({ quality: 88 })
+      .toBuffer();
+  }
+
+  it("accepts a JPEG capture and stores it as WebP like a PNG", async () => {
+    const app = await makeApp();
+    const { user, device, entry } = await trackingUser(app);
+    const jpeg = await jpegFixture();
+    const slot = await presign(device, entry.id);
+    const screenshotId: string = slot.body.screenshotId;
+
+    const put = await device.request
+      .put(slot.body.uploadURL)
+      .set("Content-Type", "image/jpeg")
+      .send(jpeg);
+    expect(put.status).toBe(200);
+
+    const { timeEntryScreenshots } = await import("../../shared/schema");
+    const [stored] = await ownerDb.select().from(timeEntryScreenshots);
+    expect(stored.storageKey).toMatch(/\.webp$/);
+    expect(stored.contentHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(stored.perceptualHash).not.toBeNull();
+
+    const image = await user.agent
+      .get(`/api/time-tracking/screenshots/${screenshotId}/image`)
+      .buffer(true);
+    expect(image.status).toBe(200);
+    expect(image.headers["content-type"]).toBe("image/webp");
+  });
+
+  it("accepts JPEG bytes sent as application/octet-stream", async () => {
+    const app = await makeApp();
+    const { device, entry } = await trackingUser(app);
+    const slot = await presign(device, entry.id);
+    const put = await device.request
+      .put(slot.body.uploadURL)
+      .set("Content-Type", "application/octet-stream")
+      .send(await jpegFixture());
+    expect(put.status).toBe(200);
+  });
+
   it("checks the bytes, the content type, and the record's owner before storing", async () => {
     const app = await makeApp();
     const { device, entry } = await trackingUser(app);
@@ -256,10 +300,10 @@ describe("desktop agent screenshots (characterization)", () => {
 
     const wrongType = await device.request
       .put(uploadURL)
-      .set("Content-Type", "image/jpeg")
+      .set("Content-Type", "image/gif")
       .send(PNG_1X1);
     expect(wrongType.status).toBe(415);
-    expect(wrongType.body).toEqual({ message: "Content-Type must be image/png" });
+    expect(wrongType.body).toEqual({ message: "Content-Type must be image/png or image/jpeg" });
 
     const empty = await device.request
       .put(uploadURL)
@@ -270,7 +314,7 @@ describe("desktop agent screenshots (characterization)", () => {
 
     const notPng = await upload(device, uploadURL, Buffer.from("GIF89a not a png"));
     expect(notPng.status).toBe(415);
-    expect(notPng.body).toEqual({ message: "Not a valid PNG file" });
+    expect(notPng.body).toEqual({ message: "Not a valid PNG or JPEG file" });
 
     const unknownRecord = await upload(
       device,

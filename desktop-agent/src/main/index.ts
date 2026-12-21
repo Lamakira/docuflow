@@ -96,6 +96,7 @@ import {
 } from "../lib/simultaneousTimers";
 import type { ServerTimerSummary } from "../lib/ApiClient";
 import { removeDeletedCaptures } from "../lib/deletedCaptures";
+import { captureMimeFromName, isCaptureFileName } from "../lib/captureImage";
 import {
   DEFAULT_TRACKING_POLICY,
   isWithinActiveHours,
@@ -1632,19 +1633,19 @@ ipcMain.handle("agent:list-screenshots", async () => {
       return { ok: true, data: [] };
     }
     const files = await fs.promises.readdir(screenshotDir);
-    const pngFiles = files.filter((f) => f.endsWith(".png"));
+    const captureFiles = files.filter((f) => isCaptureFileName(f));
     const entries = await Promise.all(
-      pngFiles.map(async (filename) => {
+      captureFiles.map(async (filename) => {
         const filePath = path.join(screenshotDir, filename);
         const stat = await fs.promises.stat(filePath);
-        // Extract timestamp from filename "screenshot-<ms>.png"
-        const match = filename.match(/screenshot-(\d+)\.png/);
+        // Extract timestamp from filename "screenshot-<ms>.jpg" (or .png from older agents)
+        const match = filename.match(/screenshot-(\d+)\.(?:png|jpg)$/);
         const timestampMs = match ? parseInt(match[1], 10) : stat.mtimeMs;
         // Read sidecar JSON for project context (non-fatal if missing)
         let projectName: string | null = null;
         let taskName: string | null = null;
         try {
-          const sidecarPath = path.join(screenshotDir, filename.replace(/\.png$/, ".json"));
+          const sidecarPath = path.join(screenshotDir, filename.replace(/\.(?:png|jpg)$/, ".json"));
           if (fs.existsSync(sidecarPath)) {
             const raw = JSON.parse(await fs.promises.readFile(sidecarPath, "utf-8"));
             projectName = raw.projectName ?? null;
@@ -1668,11 +1669,11 @@ ipcMain.handle("agent:read-screenshot", async (_event, filename: string) => {
     const screenshotDir = path.join(app.getPath("userData"), "screenshots");
     // Sanitise: only allow plain filenames (no path traversal)
     const safe = path.basename(filename);
-    if (!safe.endsWith(".png")) return { ok: false };
+    if (!isCaptureFileName(safe)) return { ok: false };
     const filePath = path.join(screenshotDir, safe);
     if (!fs.existsSync(filePath)) return { ok: false };
     const data = await fs.promises.readFile(filePath);
-    return { ok: true, dataUrl: `data:image/png;base64,${data.toString("base64")}` };
+    return { ok: true, dataUrl: `data:${captureMimeFromName(safe)};base64,${data.toString("base64")}` };
   } catch (err: any) {
     console.error("[Main] read-screenshot failed:", err.message);
     return { ok: false };

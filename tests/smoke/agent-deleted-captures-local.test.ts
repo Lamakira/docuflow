@@ -36,6 +36,15 @@ describe("removeDeletedCaptures", () => {
     expect(fs.readdirSync(dir).sort()).toEqual(["screenshot-2.json", "screenshot-2.png", "screenshot-3.png"]);
   });
 
+  it("removes a JPEG capture and its sidecar", async () => {
+    fs.writeFileSync(path.join(dir, "screenshot-4.jpg"), "jpg");
+    fs.writeFileSync(path.join(dir, "screenshot-4.json"), JSON.stringify({ capturedAt: "2026-11-01T12:00:00.000Z" }));
+    put("screenshot-5", "2026-11-01T13:00:00.000Z");
+    const n = await removeDeletedCaptures(dir, [{ capturedAt: "2026-11-01T12:00:00Z" }]);
+    expect(n).toBe(1);
+    expect(fs.readdirSync(dir).sort()).toEqual(["screenshot-5.json", "screenshot-5.png"]);
+  });
+
   it("returns 0 for a missing directory", async () => {
     expect(await removeDeletedCaptures(path.join(dir, "nope"), [{ capturedAt: "2026-11-01T10:00:00Z" }])).toBe(0);
   });

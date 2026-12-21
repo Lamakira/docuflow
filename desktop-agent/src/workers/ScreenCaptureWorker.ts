@@ -1,7 +1,7 @@
 /**
  * Screenshot capture worker.
  *
- * Captures a full-screen PNG at a random moment between the Tracking Policy's
+ * Captures a full-screen JPEG at a random moment between the Tracking Policy's
  * min and max interval when the timer is running. Saves to a temp directory
  * and enqueues in SqliteQueue for async upload by SyncWorker.
  *
@@ -13,7 +13,7 @@
  * Phase 4.3
  */
 
-import { app, desktopCapturer, nativeImage } from "electron";
+import { app, desktopCapturer, nativeImage, type NativeImage } from "electron";
 import fs from "fs";
 import path from "path";
 import os from "os";
@@ -22,6 +22,7 @@ import { SqliteQueue } from "../lib/SqliteQueue";
 import { AgentStore } from "../lib/AgentStore";
 import type { ActivityWorker, ActivityMetrics } from "./ActivityWorker";
 import { isWaylandSession, shouldSkipWaylandCaptures, getTestCaptureIntervalSeconds } from "../lib/platform";
+import { CAPTURE_JPEG_QUALITIES, encodeCapture } from "../lib/captureImage";
 import { CaptureScheduler, captureIntervalFromPolicy } from "../lib/captureSchedule";
 import {
   DEFAULT_TRACKING_POLICY,
@@ -29,8 +30,6 @@ import {
   isWithinActiveHours,
   type TrackingPolicy,
 } from "../lib/trackingPolicy";
-
-const MAX_PNG_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB hard limit
 
 /** The Tracking Policy a heartbeat carries. */
 export type ScreenshotPolicyPayload = TrackingPolicy;
@@ -198,11 +197,11 @@ export class ScreenCaptureWorker {
         this.captureHooks.onBeforePortalDialog?.();
       }
 
-      let png: Buffer | null = null;
+      let image: NativeImage | null = null;
       let portalGranted = false;
       try {
-        png = await this.captureScreen();
-        portalGranted = !!(png && png.length > 0);
+        image = await this.captureScreen();
+        portalGranted = !!(image && !image.isEmpty());
       } finally {
         if (needsPortalPause) {
           this.captureHooks.onAfterPortalDialog?.(portalGranted);
@@ -222,27 +221,31 @@ export class ScreenCaptureWorker {
         return;
       }
 
-      if (!png) {
+      if (!image) {
         this.scheduleNext();
         return;
       }
 
-      if (png.length > MAX_PNG_SIZE_BYTES) {
+      const encoded = encodeCapture(image);
+      if (!encoded) {
         console.warn(
-          `[ScreenCaptureWorker] Screenshot too large (${(png.length / 1024 / 1024).toFixed(1)}MB > 5MB), skipping`
+          `[ScreenCaptureWorker] No JPEG within 5 MB down to quality ${CAPTURE_JPEG_QUALITIES[CAPTURE_JPEG_QUALITIES.length - 1]}, skipping`
         );
         this.scheduleNext();
         return;
+      }
+      if (encoded.quality !== CAPTURE_JPEG_QUALITIES[0]) {
+        console.log(`[ScreenCaptureWorker] Re-encoded at JPEG quality ${encoded.quality} to stay under 5 MB`);
       }
 
       console.log("[ScreenCaptureWorker] screenshot.capture");
 
       // Save to local file (userData dir — app-private, persists across reboots)
       const tsMs = Date.now();
-      const filename = `screenshot-${tsMs}.png`;
+      const filename = `screenshot-${tsMs}.jpg`;
       const filePath = path.join(this.screenshotDir, filename);
-      await fs.promises.writeFile(filePath, png);
-      console.log(`[ScreenCapture] Saved to ${filePath} (${(png.length / 1024).toFixed(0)} KB)`);
+      await fs.promises.writeFile(filePath, encoded.bytes);
+      console.log(`[ScreenCapture] Saved to ${filePath} (${(encoded.bytes.length / 1024).toFixed(0)} KB)`);
 
       // Sidecar JSON: project context so the Screenshots page can show which project was active
       try {
@@ -281,7 +284,7 @@ export class ScreenCaptureWorker {
    * Tries Electron desktopCapturer first; falls back to PowerShell (Win32 GDI)
    * on Windows when the thumbnail is empty (GPU/driver issue on some machines).
    */
-  private async captureScreen(): Promise<Buffer | null> {
+  private async captureScreen(): Promise<NativeImage | null> {
     const sources = await desktopCapturer.getSources({
       types: ["screen"],
       thumbnailSize: { width: 1920, height: 1080 },
@@ -295,7 +298,7 @@ export class ScreenCaptureWorker {
     const img = sources[0].thumbnail;
 
     if (!img.isEmpty()) {
-      return img.toPNG();
+      return img;
     }
 
     // Fallback: Win32 GDI via PowerShell (bypasses Electron GPU sandbox issues)
@@ -313,7 +316,7 @@ export class ScreenCaptureWorker {
    * Works on machines where Electron's desktopCapturer returns an empty thumbnail
    * due to GPU driver or display scaling issues.
    */
-  private captureScreenWindows(): Buffer | null {
+  private captureScreenWindows(): NativeImage | null {
     const tmpFile = path.join(os.tmpdir(), `docuflow-sc-${Date.now()}.png`);
     const ps = [
       "Add-Type -AssemblyName System.Windows.Forms",
@@ -335,7 +338,8 @@ export class ScreenCaptureWorker {
       const buf = fs.readFileSync(tmpFile);
       fs.unlinkSync(tmpFile);
       console.log(`[ScreenCaptureWorker] PowerShell fallback succeeded (${(buf.length / 1024).toFixed(0)} KB)`);
-      return buf;
+      const img = nativeImage.createFromBuffer(buf);
+      return img.isEmpty() ? null : img;
     } catch (err: any) {
       console.error("[ScreenCaptureWorker] PowerShell fallback failed:", err.message);
       try { fs.unlinkSync(tmpFile); } catch {}
@@ -344,7 +348,7 @@ export class ScreenCaptureWorker {
   }
 
   /**
-   * Delete screenshot files (PNG + sidecar JSON) older than `maxAgeDays` days.
+   * Delete screenshot files (capture + sidecar JSON) older than `maxAgeDays` days.
    * Called once at agent startup to keep the screenshots directory bounded.
    */
   async pruneOldScreenshots(maxAgeDays = 30): Promise<void> {
