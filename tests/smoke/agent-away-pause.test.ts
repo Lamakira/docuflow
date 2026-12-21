@@ -116,13 +116,13 @@ describe("timerCommandFailure", () => {
 
   it("retries what never reached the server", () => {
     expect(timerCommandFailure(Object.assign(new Error("fetch failed"), { code: NETWORK_UNAVAILABLE }))).toBe("retry");
-    for (const status of [502, 503, 504]) {
+    // #426: any 5xx is the server's trouble, not a verdict on the command.
+    for (const status of [500, 502, 503, 504]) {
       expect(timerCommandFailure(Object.assign(new Error("Server error"), { status }))).toBe("retry");
     }
   });
 
   it("fails refusals", () => {
-    expect(timerCommandFailure(Object.assign(new Error("boom"), { status: 500 }))).toBe("fail");
     expect(timerCommandFailure(Object.assign(new Error("Bad input"), { status: 400 }))).toBe("fail");
     expect(timerCommandFailure(new Error("anything else"))).toBe("fail");
   });

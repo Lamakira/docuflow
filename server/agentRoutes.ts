@@ -30,6 +30,7 @@ import {
 } from "./modules/activity/evidenceJobs";
 import { applyTimerCommand, nextTimerSequence } from "./modules/time/commands";
 import { serverDayWindow } from "./modules/time/dayWindow";
+import { CAPTURE_CLOCK_SKEW_MS, CAPTURED_IN_FUTURE, captureRefusal, loadCaptureCommands } from "./modules/time/captureWindow";
 import { gateSessionWrite } from "./modules/billing/sessionWriteGate";
 import { PlanFeatureNotIncludedError, featureIncluded } from "./modules/billing";
 import { assertScreenshotProject, deliveredTrackingPolicy } from "./modules/activity/policy";
@@ -220,7 +221,8 @@ const eventsBatchSchema = z.object({
 const presignSchema = z.object({
   deviceId: z.string().uuid(),
   timeEntryId: z.string().uuid(),
-  capturedAt: z.string(),
+  // An ISO date: presign judges the capture by it (#426); Date.parse would take "1".
+  capturedAt: z.string().datetime({ offset: true }),
   clientType: z.string(),
   clientVersion: z.string(),
   keyboardActivityPercent: z.number().int().min(0).max(100).nullish(),
@@ -604,17 +606,46 @@ export function registerAgentRoutes(app: Express): void {
         return res.status(404).json({ message: "Time entry not found" });
       }
 
-      // Guard: reject screenshot if entry is not actively running
-      if (timeEntry.status !== "running") {
+      // Ownership: a device only opens slots against its own Member's entries.
+      if (timeEntry.userId !== req.agentUserId) {
         logInfo("agent.screenshots.presign.rejected", {
-          reason: "entry_not_running",
-          entryStatus: timeEntry.status,
+          reason: "not_owner",
           timeEntryId: body.timeEntryId,
           deviceId: body.deviceId,
         });
-        return res.status(409).json({
-          message: `Screenshot rejected: time entry is ${timeEntry.status}, not running`,
+        return res.status(404).json({ message: "Time entry not found" });
+      }
+
+      // #426: a capture is judged by when it was taken, so captures queued
+      // offline survive a stop or pause.
+      const commands = await loadCaptureCommands(timeEntry.id, timeEntry.userId);
+      const capturedAt = new Date(body.capturedAt);
+      const now = new Date();
+      const refusal = captureRefusal(timeEntry, commands, capturedAt, now);
+      if (refusal) {
+        logInfo("agent.screenshots.presign.rejected", {
+          reason: refusal,
           entryStatus: timeEntry.status,
+          timeEntryId: body.timeEntryId,
+          capturedAt: body.capturedAt,
+          deviceId: body.deviceId,
+        });
+        return res.status(409).json({
+          message:
+            refusal === CAPTURED_IN_FUTURE
+              ? "Screenshot rejected: taken in the future"
+              : "Screenshot rejected: taken while its time entry was not running",
+          entryStatus: timeEntry.status,
+          reason: refusal,
+        });
+      }
+
+      if (timeEntry.status === "running" && capturedAt.getTime() > now.getTime() + CAPTURE_CLOCK_SKEW_MS) {
+        // Device times are flagged, not rejected (ADR-0009).
+        logInfo("agent.screenshots.presign.future_accepted", {
+          timeEntryId: body.timeEntryId,
+          capturedAt: body.capturedAt,
+          aheadMs: capturedAt.getTime() - now.getTime(),
         });
       }
 
@@ -647,6 +678,14 @@ export function registerAgentRoutes(app: Express): void {
           mouseCount: activity ? body.mouseCount ?? null : null,
         },
       });
+
+      if (timeEntry.status !== "running") {
+        logInfo("agent.screenshots.presign.late_accepted", {
+          timeEntryId: body.timeEntryId,
+          entryStatus: timeEntry.status,
+          capturedAt: body.capturedAt,
+        });
+      }
 
       // Upload URL points to our server endpoint (server-side relay to GCS)
       const uploadURL = `/api/agent/screenshots/upload/${screenshot.id}`;

@@ -26,9 +26,17 @@ const MAX_SCREENSHOT_ATTEMPTS = 5;
 /** How long a capture waits after an outage or a pause. Longer than a cycle on purpose:
  *  one capture the host keeps failing on must leave every other cycle to the others. */
 const UNAVAILABLE_RETRY_MS = 60_000;
-/** The server allows 10 requests a minute per address under /api/agent/screenshots/.
- *  A sent capture costs three, so two presigns is at most four a cycle, eight a minute. */
+/** The server allows 10 requests a minute per address under /api/agent/screenshots/; presign,
+ *  upload and confirm each count, and a pass runs every 30 s. Four requests a pass is at most
+ *  eight a minute, whatever fails (#426). A sent capture costs three, a slotted one two. */
+const MAX_REQUESTS_PER_PASS = 4;
+/** At most two captures ask for a slot in a pass, so a backlog of refused ones cannot use the whole budget. */
 const MAX_PRESIGNS_PER_CYCLE = 2;
+/** Longest wait for a capture the server said "not yet" about (a pause, a clock ahead). */
+const MAX_WAIT_MS = 15 * 60_000;
+/** A capture is removed after failing with server errors, unbroken, for this long. Counting
+ *  tries gave up in minutes on a server that was only down for a night (#426). */
+const SERVER_ERROR_WINDOW_MS = 72 * 60 * 60_000;
 
 export class SyncWorker {
   private apiClient: ApiClient;
@@ -119,8 +127,9 @@ export class SyncWorker {
    * FIFO drain of pending timer commands.
    * Breaks on any failure (FIFO invariant — pause/stop cannot reach server before start).
    * Treats semantic conflicts (already paused, etc.) as success.
-   * A command that never reached the server (network down, 502-504) stays queued
-   * for the next cycle; a refusal is marked failed (#333).
+   * A command that never reached the server (network down, 502-504, a host
+   * answering in the app's stead, token refresh included) stays queued for the
+   * next cycle; a refusal is marked failed (#333, #426).
    */
   private async drainTimerCommands(): Promise<void> {
     // eslint-disable-next-line no-constant-condition
@@ -193,7 +202,7 @@ export class SyncWorker {
         }
         // Never reached the server — keep it queued and stop draining (FIFO invariant)
         if (failure === "retry") {
-          console.log(`[SyncWorker] timer.${cmd.type} not sent, kept for retry: ${msg}`);
+          console.log(`[SyncWorker] timer.${cmd.type} not sent, kept for retry (${this.queue.pendingTimerCommandCount()} queued): ${msg}`);
           break;
         }
         // Refused — mark failed and stop draining (FIFO invariant)
@@ -262,7 +271,8 @@ export class SyncWorker {
    * One pass over the ready captures, newest first (the server only takes
    * captures for a running Timer, so a backlog must not hold up the live one).
    * A capture that can never be sent is removed and the pass goes on; one send
-   * ends the pass, as does a failure to retry later.
+   * ends the pass, as does an outage or a failure to retry later. A server error
+   * keeps its capture for a later pass and moves on; the pass ends when MAX_REQUESTS_PER_PASS is spent (#426).
    */
   private async drainScreenshots(): Promise<void> {
     const ready = this.queue.getReadyScreenshots();
@@ -270,7 +280,7 @@ export class SyncWorker {
       this.lastWaitingLogged = 0;
       return;
     }
-    const pass: ScreenshotPass = { removed: new Set(), skipped: new Set(), reasons: new Map(), metas: new Map(), presigns: 0 };
+    const pass: ScreenshotPass = { removed: new Set(), skipped: new Set(), reasons: new Map(), metas: new Map(), presigns: 0, requests: 0, serverErrors: 0, lastServerError: "" };
     try {
       for (const capture of ready) {
         if (pass.removed.has(capture.id) || pass.skipped.has(capture.id)) continue;
@@ -278,6 +288,9 @@ export class SyncWorker {
         if (outcome === "stop") break;
       }
     } finally {
+      if (pass.serverErrors > 0) {
+        console.log(`[SyncWorker] Captures kept for retry after a server error: ${pass.serverErrors} (${pass.lastServerError})`);
+      }
       // Removed here, by id on the live queue: captures enqueued while a send was awaited stay.
       this.queue.removeScreenshots(pass.removed);
       for (const [reason, count] of pass.reasons) {
@@ -319,6 +332,7 @@ export class SyncWorker {
 
     const hasSlot = Boolean(capture.screenshotId && capture.uploadURL);
     if (!hasSlot && pass.presigns >= MAX_PRESIGNS_PER_CYCLE) return "stop";
+    if (pass.requests + (hasSlot ? 2 : 3) > MAX_REQUESTS_PER_PASS) return "stop";
 
     let stage: "presign" | "upload" = "upload";
     try {
@@ -331,6 +345,7 @@ export class SyncWorker {
       } else {
         stage = "presign";
         pass.presigns++;
+        pass.requests++;
         slot = await this.apiClient.presignScreenshot({
           deviceId,
           timeEntryId: entry.entryId,
@@ -350,8 +365,10 @@ export class SyncWorker {
 
       // Upload binary (async to avoid blocking event loop)
       const imageBuffer = await fs.promises.readFile(capture.filePath);
+      pass.requests++;
       await this.apiClient.uploadScreenshot(slot.uploadURL, imageBuffer);
 
+      pass.requests++;
       const confirmed = await this.apiClient.confirmScreenshot({ screenshotId: slot.screenshotId, deviceId });
       if (confirmed?.ok !== true) throw hostAnsweredNothing("confirm");
 
@@ -373,18 +390,45 @@ export class SyncWorker {
         this.dropCapturesOfEntry(pass, capture, entry.entryId, failure.reason);
         return "next";
       }
+      if (failure.kind === "outside") {
+        // Only this capture was taken outside the running time: its siblings are judged on their own (#426).
+        if (failure.entryStatus !== "paused") {
+          this.dropCapture(pass, capture.id, "taken outside its Time Entry's running time");
+        } else {
+          this.waitForCapture(pass, capture);
+        }
+        return "next";
+      }
+      if (failure.kind === "early") {
+        // Dated ahead of the server's clock: later it will be accepted (#426).
+        this.waitForCapture(pass, capture);
+        return "next";
+      }
       if (failure.kind === "paused") {
         // Its Timer runs again some day: wait, and let the other Timers' captures go on.
         const waiting = new Set([capture.id, ...this.slotlessCapturesOfEntry(pass, entry.entryId).map((c) => c.id)]);
-        this.queue.postponeScreenshots(waiting, UNAVAILABLE_RETRY_MS);
+        this.queue.postponeScreenshots(waiting, UNAVAILABLE_RETRY_MS, true);
         for (const id of waiting) pass.skipped.add(id);
         console.log(`[SyncWorker] ${waiting.size} capture(s) kept for retry: their Time Entry is paused`);
         return "next";
       }
       if (failure.kind === "unavailable") {
-        this.queue.postponeScreenshots(new Set([capture.id]), UNAVAILABLE_RETRY_MS);
+        this.queue.postponeScreenshots(new Set([capture.id]), UNAVAILABLE_RETRY_MS, false);
         console.log(`[SyncWorker] Capture not sent, kept for retry: ${error.message}`);
         return "stop";
+      }
+      if (failure.kind === "serverError") {
+        // Judged on a fresh 5xx only: a capture whose server answers again after a long silence is sent (#426).
+        if (capture.firstServerErrorAt !== undefined && Date.now() - capture.firstServerErrorAt > SERVER_ERROR_WINDOW_MS) {
+          this.dropCapture(pass, capture.id, `failing with server errors for over ${SERVER_ERROR_WINDOW_MS / 3_600_000} hours`);
+          return "next";
+        }
+        const backoff = Math.min(BASE_BACKOFF_MS * Math.pow(2, capture.serverErrorCount ?? 0), MAX_BACKOFF_MS);
+        this.queue.postponeAfterServerError(capture.id, backoff);
+        pass.skipped.add(capture.id);
+        pass.serverErrors++;
+        pass.lastServerError = error.message;
+        return "next";
       }
       const backoff = Math.min(
         BASE_BACKOFF_MS * Math.pow(2, capture.attemptCount),
@@ -394,6 +438,13 @@ export class SyncWorker {
       console.error(`[SyncWorker] Screenshot upload failed (attempt ${capture.attemptCount + 1}): ${error.message}`);
       return "stop";
     }
+  }
+
+  /** The server said "not yet": wait longer each time, so a few such captures do not use every pass's presigns (#426). */
+  private waitForCapture(pass: ScreenshotPass, capture: PendingScreenshot): void {
+    const delay = Math.min(UNAVAILABLE_RETRY_MS * Math.pow(2, capture.waitCount ?? 0), MAX_WAIT_MS);
+    this.queue.postponeWaiting(capture.id, delay);
+    pass.skipped.add(capture.id);
   }
 
   private captureMeta(capture: PendingScreenshot, pass: ScreenshotPass): CaptureMeta | null {
@@ -481,6 +532,11 @@ interface ScreenshotPass {
   reasons: Map<string, number>;
   metas: Map<string, CaptureMeta | null>;
   presigns: number;
+  /** Requests sent to /api/agent/screenshots/ so far (presign, upload, confirm). */
+  requests: number;
+  /** Server-error outcomes so far, and the last one's message (#426). */
+  serverErrors: number;
+  lastServerError: string;
 }
 
 /** The host answered 200 without the answer: it is not the app that replied, so the capture may be tried again. */

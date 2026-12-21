@@ -62,7 +62,7 @@ export function runningIntervals(
       open = null;
     }
   }
-  // A switch, the paused-expiry or an edit closes it without a command of its own.
+  // A switch closes the other Timers with the new Timer's start, not a command of their own.
   if (open !== null) intervals.push({ start: open, end: spanEnd });
   return intervals
     .map(({ start, end }) => ({ start: Math.max(start, spanStart), end: Math.min(end, spanEnd) }))
