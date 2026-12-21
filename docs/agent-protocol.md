@@ -12,7 +12,7 @@ Agents declare their version in `x-agent-protocol-version` on every request. v2 
 - `POST /api/agent/timer/start` takes `mode`: `"add"` keeps the Timers already running, `"switch"` (or no mode) stops them. A refused start answers `409 { code, message }` with `code` one of `simultaneous_timers_off`, `timer_limit`, `task_has_timer`, `project_has_timer`, `timer_in_other_workspace`, and is not recorded.
 - `POST /api/agent/heartbeat` takes `timeEntryIds` (every running Timer) beside `timeEntryId`, and answers `timers` (every active Timer, newest first) beside `timerSync` (the latest) and `screenshotPolicy.simultaneousTimersEnabled`.
 - `GET /api/agent/timers` lists the active Timers. `GET /api/agent/worked-today?includeActive=1` answers `{ total, simultaneous }`: Worked Time counted once, running Timers included.
-- A screenshot is presigned for one running Timer; the server attaches it to every other Timer running when it was taken.
+- A screenshot is presigned for one Timer that ran when it was taken (#426); the server attaches it to every other Timer running at that moment.
 - Until the launch date (`SIMULTANEOUS_TIMERS_LAUNCH_AT`) the minimum is 1 and an undeclared agent counts as 1. From it the minimum is 2: a v1 agent may still pause, resume, stop and drain its queue, but not start a Timer.
 
 ## 1. Overview
@@ -262,6 +262,40 @@ Response `200`:
 }
 ```
 
+A capture is judged by when it was taken (#426), not by when it arrives: an
+agent that lost the server keeps capturing, and the Member may stop the Timer
+before the connection returns.
+
+- It must fall while its Time Entry ran: on or after `startTime`, at or before
+  `endTime`, outside every pause its Timer Commands record, whatever the
+  entry's status now. An entry with no commands (`legacy`) is judged on
+  `startTime` and `endTime` alone.
+- A running entry also takes captures from before its `startTime`: an agent
+  start takes effect when the server receives it, so a Timer started offline
+  has captures from before it. Once that entry is stopped they fall outside it
+  and are refused, a loss #426 leaves open.
+- A `capturedAt` more than 5 minutes ahead of the server's clock is refused.
+
+A late capture is evidence attached to time already recorded: it changes
+nothing on the Time Entry.
+
+Refusals:
+
+- `404 { message: "Time entry not found" }`: no such entry, or it belongs to
+  another user.
+- `409 { message, entryStatus, reason }`, `reason` one of:
+  - `captured_outside_running_time`: taken while the entry was not running.
+    The refusal is about this capture only; other captures of the entry may
+    still be accepted.
+  - `captured_in_future`: the device's clock is ahead. The same capture is
+    accepted once the clocks meet.
+
+  Agents before 0.2.11 read `entryStatus` alone and drop every capture of a
+  stopped entry. A `409` without `reason` comes from a server before #426 and
+  refuses the entry.
+- `403 { code: "device_revoked" }`, and `403` when the Plan leaves screenshots
+  out, as before.
+
 #### `POST /api/agent/screenshots/confirm`
 
 Request:
@@ -336,18 +370,30 @@ sync_state
 
 ```
 1. Refresh accessToken if expired (using deviceToken)
-2. Pick oldest pending_batch WHERE next_retry_at <= now
-3. POST /api/agent/events/batch
-4. If 200 → delete from pending_batches
-5. If 401 → refresh token, retry
-6. If 429 / 5xx → increment attempt_count, set next_retry_at with
+2. Drain timer commands, oldest first, and stop at the first one not sent: an
+   outage, a 502-504, or a host that answers in the app's stead (a page
+   instead of the app, a token refresh it cannot serve) keeps the command
+   queued
+3. Pick oldest pending_batch WHERE next_retry_at <= now
+4. POST /api/agent/events/batch
+5. If 200 → delete from pending_batches
+6. If 401 → refresh token, retry
+7. If 429 / 5xx → increment attempt_count, set next_retry_at with
    exponential backoff: min(30s * 2^attempt, 15min)
-7. Repeat for pending_screenshots (presign → upload → confirm), newest first:
-   a capture whose Timer has not reached the server yet is set aside, and one
-   that can never be sent (Time Entry stopped or gone, local file gone) is
-   removed, so neither holds up the others. A paused Timer, an outage or a busy
-   host postpones a capture without counting a try; any other failure counts,
-   and the fifth removes it
+8. Repeat for pending_screenshots (presign → upload → confirm), newest first.
+   None holds up the others:
+   - a capture whose Timer has not reached the server yet is set aside;
+   - one that can never be sent (local file gone, Time Entry gone, or taken
+     outside its Time Entry's running time) is removed alone; a `409` without
+     `reason`, from a server before #426, removes every capture of a stopped
+     Time Entry;
+   - a paused Timer, a device clock ahead of the server, an outage or a busy
+     host postpones a capture without counting a try;
+   - a server error (5xx from presign, upload or confirm) postpones that
+     capture with backoff and the pass moves on to the next one, up to a few
+     server errors a pass; the capture is removed once it has met nothing but
+     server errors for 72 hours;
+   - any other failure counts a try, and the fifth removes it
 ```
 
 ### Compaction

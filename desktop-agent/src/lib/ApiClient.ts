@@ -537,6 +537,7 @@ export class ApiClient {
         throw Object.assign(new Error(data.message || `Request failed: ${retry.status}`), {
           status: retry.status,
           entryStatus: data.entryStatus,
+          reason: data.reason,
           ...temporaryTag(retry.status, retryIsJson),
         });
       }
@@ -557,6 +558,7 @@ export class ApiClient {
       throw Object.assign(new Error(data.message || `Request failed: ${res.status}`), {
         status: res.status,
         entryStatus: data.entryStatus,
+        reason: data.reason,
         ...temporaryTag(res.status, true),
       });
     }

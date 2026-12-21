@@ -17,16 +17,14 @@ import { loginDevice, PNG_1X1, type AgentDevice } from "../helpers/agent";
  *    (`/api/agent/screenshots/upload/<id>`): the agent uploads to the app, which
  *    compresses the image and relays it to storage itself. The document does not
  *    mention that upload leg at all.
- *  - §4.2 documents no rejection for presign. It answers `409` unless the time
- *    entry is `running`.
  *  - §7 lists screenshot blur as a V2 placeholder but says nothing about the
  *    resize-and-recompress to WebP every upload goes through.
  *  - §7's retention placeholder is still a placeholder: deletion is an admin-only
  *    tombstone on the web side, and the agent protocol has no delete of its own.
  *
  * Behavior quirks frozen here:
- *  - Presign checks the time entry's *status* but never its owner, so a device
- *    can open a screenshot slot against someone else's running entry.
+ *  - Presign checks the time entry's owner (#426): another Member's entry is a
+ *    `404`, running or not. The upload leg checks who the row belongs to too.
  *  - The row is created before any bytes arrive, with a `pending-<epoch>` storage
  *    key; an agent that never uploads leaves it behind forever.
  *  - Confirm proves only that the key stopped saying `pending-` — it checks
@@ -145,7 +143,7 @@ describe("desktop agent screenshots (characterization)", () => {
     expect(ttlMs).toBeLessThanOrEqual(15 * 60 * 1000);
   });
 
-  it("refuses a slot unless the entry exists and is running", async () => {
+  it("refuses a slot unless the entry exists and the capture was taken while it ran", async () => {
     const app = await makeApp();
     const { user, device, entry } = await trackingUser(app);
 
@@ -153,12 +151,14 @@ describe("desktop agent screenshots (characterization)", () => {
     expect(unknown.status).toBe(404);
     expect(unknown.body).toEqual({ message: "Time entry not found" });
 
+    // #426: judged by when the capture was taken, not by the status at upload.
     await user.agent.post(`/api/time-tracking/${entry.id}/pause`);
     const whilePaused = await presign(device, entry.id);
     expect(whilePaused.status).toBe(409);
     expect(whilePaused.body).toEqual({
-      message: "Screenshot rejected: time entry is paused, not running",
+      message: "Screenshot rejected: taken while its time entry was not running",
       entryStatus: "paused",
+      reason: "captured_outside_running_time",
     });
 
     await user.agent.post(`/api/time-tracking/${entry.id}/resume`);
@@ -185,37 +185,25 @@ describe("desktop agent screenshots (characterization)", () => {
       expect(res.body.message).toBe("Invalid request");
     }
 
-    // Quirk: `capturedAt` is only `z.string()`, so an unparseable date passes
-    // validation and fails in the insert as a server error.
+    // #426: presign judges a capture by `capturedAt`, so it must be a date.
     const badDate = await presign(device, entry.id, { capturedAt: "yesterday" });
-    expect(badDate.status).toBe(500);
-    expect(badDate.body).toEqual({ message: "Failed to presign screenshot" });
+    expect(badDate.status).toBe(400);
+    expect(badDate.body.message).toBe("Invalid request");
   });
 
-  it("opens a slot against another user's running entry", async () => {
+  it("refuses a slot against another user's running entry", async () => {
     const app = await makeApp();
     const owner = await trackingUser(app);
     const stranger = await registerUser(app);
     const strangersDevice = await loginDevice(app, stranger);
 
-    // Quirk: only the entry's status is checked, never its owner. The row is
-    // filed under the *caller*, but carries the victim's entry and project.
+    // #426: presign now checks the owner; the entry looks absent to a stranger.
     const res = await presign(strangersDevice, owner.entry.id);
-    expect(res.status).toBe(200);
-
-    await upload(strangersDevice, res.body.uploadURL);
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ message: "Time entry not found" });
 
     const strangerSees = await stranger.agent.get("/api/time-tracking/screenshots");
-    expect(strangerSees.body.total).toBe(1);
-    expect(strangerSees.body.data[0]).toMatchObject({
-      timeEntryId: owner.entry.id,
-      crmProjectId: owner.crmProjectId,
-      userId: stranger.id,
-    });
-
-    // The entry's real owner never sees it in their own listing.
-    const ownerSees = await owner.user.agent.get("/api/time-tracking/screenshots");
-    expect(ownerSees.body.total).toBe(0);
+    expect(strangerSees.body.total).toBe(0);
   });
 
   it("relays the bytes to storage and hands the image back to the web side", async () => {
