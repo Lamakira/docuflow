@@ -623,7 +623,8 @@ export class ApiClient {
       if (res.status === 401 || res.status === 403) {
         this.onRevoke?.();
       }
-      throw Object.assign(new Error(msg), temporaryTag(res.status, (res.headers.get("content-type") ?? "").includes("application/json")));
+      // A 5xx is the server's, not a refusal of this device. Not added for 4xx: callers read a 404 as "old server".
+      throw Object.assign(new Error(msg), res.status >= 500 ? { status: res.status } : {}, temporaryTag(res.status, (res.headers.get("content-type") ?? "").includes("application/json")));
     }
 
     // A sleeping host can answer 200 with a page, so there is no token to read.

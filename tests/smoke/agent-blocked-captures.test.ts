@@ -592,33 +592,75 @@ function makeHost(broken: { presign?: () => Response; upload?: () => Response; c
 }
 
 describe("a capture that keeps failing", () => {
-  it("is kept past 5 server errors, and removed once it has failed that way for over 72 hours (#426)", async () => {
+  it("is sent, not removed, when the server answers again after 73 hours of silence from the agent", async () => {
+    capture(E1);
+    let down = true;
+    const api = makeApi({
+      presignScreenshot: vi.fn(async () => {
+        if (down) throw refusal(500, "Internal error");
+        return { screenshotId: "slot", uploadURL: "/upload", expiresAt: "" };
+      }),
+    });
+    const sync = await cycles(api);
+    expect(queue.getAllScreenshots()[0].serverErrorCount).toBe(1);
+    vi.advanceTimersByTime(73 * HOUR_MS); // the agent was off: no pass ran
+    down = false;
+    await cycles(api, 2, sync);
+    expect(queue.pendingScreenshotCount()).toBe(0);
+    expect(logs.some((l) => l.includes("failing with server errors"))).toBe(false);
+  });
+
+  it("is kept past 5 server errors, and removed on the 500 that crosses 72 hours, its file kept (#426)", async () => {
     capture(E1);
     const api = makeApi({ presignScreenshot: vi.fn(async () => { throw refusal(500, "Internal error"); }) });
     const sync = await cycles(api, 30);
     expect(api.presignScreenshot.mock.calls.length).toBeGreaterThan(5);
     expect(queue.pendingScreenshotCount()).toBe(1);
 
-    vi.advanceTimersByTime(73 * HOUR_MS);
+    vi.advanceTimersByTime(40 * HOUR_MS);
+    await cycles(api, 1, sync);
+    expect(queue.pendingScreenshotCount()).toBe(1);
+    vi.advanceTimersByTime(40 * HOUR_MS);
     await cycles(api, 1, sync);
     expect(queue.pendingScreenshotCount()).toBe(0);
     expect(logs).toContain("[SyncWorker] Captures removed from the queue: 1 (failing with server errors for over 72 hours)");
     expect(fs.readdirSync(filesDir)).toHaveLength(1);
   });
 
-  it("restarts the 72 hours when another outcome breaks the run of server errors", async () => {
+  it("counts 500s interleaved with 502s and outages as one run: removed after 72 hours", async () => {
     capture(E1);
-    let mode: "500" | "offline" = "500";
+    const outcomes = ["500", "502", "500", "offline", "500"];
     const api = makeApi({
-      presignScreenshot: vi.fn(async () => { throw mode === "500" ? refusal(500, "Internal error") : offline(); }),
+      presignScreenshot: vi.fn(async () => {
+        const o = outcomes.shift();
+        if (o === "502") throw refusal(502, "Bad gateway");
+        if (o === "offline") throw offline();
+        throw refusal(500, "Internal error");
+      }),
+    });
+    const sync = await cycles(api);
+    for (let i = 0; i < 4; i++) {
+      vi.advanceTimersByTime(20 * HOUR_MS);
+      await cycles(api, 1, sync);
+    }
+    expect(outcomes).toEqual([]);
+    expect(queue.pendingScreenshotCount()).toBe(0);
+    expect(logs).toContain("[SyncWorker] Captures removed from the queue: 1 (failing with server errors for over 72 hours)");
+  });
+
+  it("restarts the 72 hours when the server answers about the capture (a pause) between 500s", async () => {
+    capture(E1);
+    let mode: "500" | "paused" = "500";
+    const api = makeApi({
+      presignScreenshot: vi.fn(async () => { throw mode === "500" ? refusal(500, "Internal error") : refusal(409, "paused", "paused"); }),
     });
     const sync = await cycles(api);
     vi.advanceTimersByTime(71 * HOUR_MS);
-    mode = "offline";
-    await cycles(api, 2, sync);
+    mode = "paused";
+    await cycles(api, 1, sync);
     expect(queue.getAllScreenshots()[0].serverErrorCount ?? 0).toBe(0);
     mode = "500";
-    vi.advanceTimersByTime(2 * HOUR_MS); // 73 h after the first 500, 2 h after the last outage
+    vi.advanceTimersByTime(2 * HOUR_MS); // 73 h after the first 500, 2 h after the pause
     await cycles(api, 2, sync);
     expect(queue.pendingScreenshotCount()).toBe(1);
   });
@@ -653,16 +695,54 @@ describe("a capture that keeps failing", () => {
     expect(queue.getAllScreenshots().map((c) => c.id)).not.toContain(older);
   });
 
-  it("makes at most 2 uploads a cycle when the uploads of 5 slotted captures answer a server error", async () => {
+  it("makes at most 4 uploads a cycle when the uploads of 5 slotted captures answer a server error", async () => {
     for (let i = 0; i < 5; i++) {
       const id = capture(E1);
       queue.recordScreenshotSlot(id, `slot-${i}`, `/upload/${i}`);
     }
     const api = makeApi({ uploadScreenshot: vi.fn(async () => { throw refusal(500, "Internal error"); }) });
     await cycles(api);
-    expect(api.uploadScreenshot).toHaveBeenCalledTimes(2);
+    expect(api.uploadScreenshot.mock.calls.length).toBeLessThanOrEqual(4);
+    expect(api.uploadScreenshot.mock.calls.length).toBeGreaterThan(1);
     expect(queue.pendingScreenshotCount()).toBe(5);
-    expect(logs).toContain("[SyncWorker] Captures kept for retry after a server error: 2 (Internal error)");
+    expect(logs.some((l) => l.startsWith("[SyncWorker] Captures kept for retry after a server error"))).toBe(true);
+  });
+
+  it("sends at most 4 requests a cycle, and 8 a minute, when two captures fail at the confirm with a JSON 500", async () => {
+    capture(E1);
+    capture(E2);
+    makeHost({ confirm: () => Response.json({ message: "Internal error" }, { status: 500 }) });
+    const screenshotRequests = () =>
+      (globalThis.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls
+        .filter((c) => !String(c[0]).endsWith("/auth/refresh")).length;
+    const api = new ApiClient(store);
+    const sync = new SyncWorker(api, queue, store);
+    workers.push(sync);
+    const perCycle: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const before = screenshotRequests();
+      await cycles(api, 1, sync);
+      perCycle.push(screenshotRequests() - before);
+    }
+    for (const n of perCycle) expect(n).toBeLessThanOrEqual(4);
+    for (let i = 1; i < perCycle.length; i++) expect(perCycle[i] + perCycle[i - 1]).toBeLessThanOrEqual(8);
+    expect(queue.pendingScreenshotCount()).toBe(2);
+  });
+
+  it("does not let captures waiting on a future date starve an older capture, and costs few presigns", async () => {
+    const older = capture(E2);
+    for (let i = 0; i < 4; i++) capture(E1);
+    const presignScreenshot = vi.fn(async (d: { timeEntryId: string }) => {
+      if (d.timeEntryId === E1) throw refusal(409, "future", "running", "captured_in_future");
+      return { screenshotId: "slot-old", uploadURL: "/upload/old", expiresAt: "" };
+    });
+    const api = makeApi({ presignScreenshot });
+    const sync = await cycles(api, 4);
+    expect(queue.getAllScreenshots().map((c) => c.id)).not.toContain(older);
+    await cycles(api, 16, sync);
+    const early = presigned(api).filter((id) => id === E1).length;
+    expect(early).toBeLessThan(20); // 2 a cycle would be 40
+    expect(queue.getAllScreenshots().every((c) => c.attemptCount === 0)).toBe(true);
   });
 
   it("still counts a 4xx refusal as a failed attempt, and drops it at the 5th", async () => {

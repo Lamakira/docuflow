@@ -30,7 +30,7 @@ import {
 } from "./modules/activity/evidenceJobs";
 import { applyTimerCommand, nextTimerSequence } from "./modules/time/commands";
 import { serverDayWindow } from "./modules/time/dayWindow";
-import { CAPTURED_IN_FUTURE, captureRefusal, loadCaptureCommands } from "./modules/time/captureWindow";
+import { CAPTURE_CLOCK_SKEW_MS, CAPTURED_IN_FUTURE, captureRefusal, loadCaptureCommands } from "./modules/time/captureWindow";
 import { gateSessionWrite } from "./modules/billing/sessionWriteGate";
 import { PlanFeatureNotIncludedError, featureIncluded } from "./modules/billing";
 import { assertScreenshotProject, deliveredTrackingPolicy } from "./modules/activity/policy";
@@ -221,8 +221,8 @@ const eventsBatchSchema = z.object({
 const presignSchema = z.object({
   deviceId: z.string().uuid(),
   timeEntryId: z.string().uuid(),
-  // A date: presign judges the capture by it (#426).
-  capturedAt: z.string().refine((value) => !Number.isNaN(Date.parse(value))),
+  // An ISO date: presign judges the capture by it (#426); Date.parse would take "1".
+  capturedAt: z.string().datetime({ offset: true }),
   clientType: z.string(),
   clientVersion: z.string(),
   keyboardActivityPercent: z.number().int().min(0).max(100).nullish(),
@@ -618,8 +618,10 @@ export function registerAgentRoutes(app: Express): void {
 
       // #426: a capture is judged by when it was taken, so captures queued
       // offline survive a stop or pause.
-      const commands = await loadCaptureCommands(timeEntry.id);
-      const refusal = captureRefusal(timeEntry, commands, new Date(body.capturedAt), new Date());
+      const commands = await loadCaptureCommands(timeEntry.id, timeEntry.userId);
+      const capturedAt = new Date(body.capturedAt);
+      const now = new Date();
+      const refusal = captureRefusal(timeEntry, commands, capturedAt, now);
       if (refusal) {
         logInfo("agent.screenshots.presign.rejected", {
           reason: refusal,
@@ -635,6 +637,15 @@ export function registerAgentRoutes(app: Express): void {
               : "Screenshot rejected: taken while its time entry was not running",
           entryStatus: timeEntry.status,
           reason: refusal,
+        });
+      }
+
+      if (timeEntry.status === "running" && capturedAt.getTime() > now.getTime() + CAPTURE_CLOCK_SKEW_MS) {
+        // Device times are flagged, not rejected (ADR-0009).
+        logInfo("agent.screenshots.presign.future_accepted", {
+          timeEntryId: body.timeEntryId,
+          capturedAt: body.capturedAt,
+          aheadMs: capturedAt.getTime() - now.getTime(),
         });
       }
 

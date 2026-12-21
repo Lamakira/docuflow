@@ -19,7 +19,8 @@ export function timerCommandFailure(error: unknown): "conflict" | "retry" | "fai
   const msg: string = e?.message ?? "";
   if (CONFLICT_MESSAGES.some((m) => msg.includes(m))) return "conflict";
   const status = e?.status;
-  if (e?.code === NETWORK_UNAVAILABLE || status === 502 || status === 503 || status === 504) {
+  // Any 5xx is the server's trouble, not a verdict on the command (#426).
+  if (e?.code === NETWORK_UNAVAILABLE || (typeof status === "number" && status >= 500)) {
     return "retry";
   }
   return "fail";

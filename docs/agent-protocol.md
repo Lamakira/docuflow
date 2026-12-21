@@ -268,13 +268,21 @@ before the connection returns.
 
 - A running Time Entry takes it. An agent start or resume takes effect when
   the server receives it, so a Timer started or resumed offline has captures
-  from before its `startTime` or inside the pause the server recorded.
+  from before its `startTime` or inside the pause the server recorded. A
+  `capturedAt` more than 5 minutes ahead of the server's clock is accepted and
+  logged, as device times are flagged rather than rejected (ADR-0009).
 - A paused or stopped Time Entry takes it when it falls while the entry ran: on
   or after `startTime`, at or before `endTime`, outside every pause its Timer
   Commands record. An entry with no commands (`legacy`) is judged on
-  `startTime` and `endTime` alone. A Timer started or resumed offline and then
-  stopped loses those captures: a loss #426 leaves open.
-- A `capturedAt` more than 5 minutes ahead of the server's clock is refused.
+  `startTime` and `endTime` alone. A `capturedAt` more than 5 minutes ahead
+  of the server's clock is refused.
+- Loss #426 leaves open: once the entry is stopped, captures from before an
+  offline start or inside a pause ended by an offline resume fall outside it.
+  That covers a Timer stopped while offline, and also one stopped after the
+  connection returned but before its captures were sent: the agent sends Timer
+  commands before captures, one capture a pass. A device clock that is off
+  misjudges captures near a boundary the same way. Dating agent starts and
+  resumes when they happened is the fix.
 
 A late capture is evidence attached to time already recorded: it changes
 nothing on the Time Entry.
@@ -287,11 +295,12 @@ Refusals:
   - `captured_outside_running_time`: taken while the entry was not running.
     The refusal is about this capture only; other captures of the entry may
     still be accepted.
-  - `captured_in_future`: the device's clock is ahead. The same capture is
-    accepted once the clocks meet.
+  - `captured_in_future`: the device's clock is ahead, on a paused or stopped
+    entry. The same capture may be accepted once the clocks meet or the entry
+    runs again.
 
   Agents before 0.2.11 read `entryStatus` alone and drop every capture of a
-  stopped entry. A `409` without `reason` comes from a server before #426 and
+  stopped entry that holds no slot yet. A `409` without `reason` comes from a server before #426 and
   refuses the entry.
 - `403 { code: "device_revoked" }`, and `403` when the Plan leaves screenshots
   out, as before.
@@ -371,8 +380,8 @@ sync_state
 ```
 1. Refresh accessToken if expired (using deviceToken)
 2. Drain timer commands, oldest first, and stop at the first one not sent: an
-   outage, a 502-504, or a host that answers in the app's stead (a page
-   instead of the app, a token refresh it cannot serve) keeps the command
+   outage, a server error (5xx), or a host that answers in the app's stead (a
+   page instead of the app, a token refresh it cannot serve) keeps the command
    queued
 3. Pick oldest pending_batch WHERE next_retry_at <= now
 4. POST /api/agent/events/batch
@@ -388,11 +397,15 @@ sync_state
      `reason`, from a server before #426, removes every capture of a stopped
      Time Entry;
    - a paused Timer, a device clock ahead of the server, an outage or a busy
-     host postpones a capture without counting a try;
-   - a server error (5xx from presign, upload or confirm) postpones that
-     capture with backoff and the pass moves on to the next one, up to a few
-     server errors a pass; the capture is removed once it has met nothing but
-     server errors for 72 hours;
+     host postpones a capture without counting a try; a capture refused while
+     its entry is paused, or for a clock ahead, waits longer each time, up to
+     15 minutes;
+   - a server error (5xx from presign, upload, confirm or the token refresh)
+     postpones that capture with backoff and the pass moves on to the next
+     one; a capture that meets a server error after 72 hours of them (outages
+     in between do not end the run) is removed;
+   - a pass sends at most 2 presigns and 4 requests in all, under the
+     server's 10 requests a minute;
    - any other failure counts a try, and the fifth removes it
 ```
 

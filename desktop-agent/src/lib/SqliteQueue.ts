@@ -36,6 +36,8 @@ export interface PendingScreenshot {
   /** Server errors (5xx) in an unbroken run, and when the run began (#426). Absent on entries queued by an older build. */
   serverErrorCount?: number;
   firstServerErrorAt?: number; // epoch ms
+  /** Times the server said "not yet" (a pause, a clock ahead): the wait grows with it (#426). */
+  waitCount?: number;
   /** The slot the server gave this capture, kept so a retry re-uploads into it
    *  rather than asking for another one (#239). Absent until the first
    *  successful presign, and on entries queued by an older build. */
@@ -255,16 +257,33 @@ export class SqliteQueue {
     return { status: "lost" };
   }
 
-  /** Try these captures again later without counting it against them: the failure was not theirs. */
-  postponeScreenshots(ids: ReadonlySet<string>, delayMs: number): void {
+  /**
+   * Try these captures again later without counting it against them: the failure was not theirs.
+   * `answered`: the server answered about the capture (a pause, a refusal), which ends a run of
+   * server errors; an outage says nothing about it and leaves the run alone (#426).
+   */
+  postponeScreenshots(ids: ReadonlySet<string>, delayMs: number, answered: boolean): void {
     if (ids.size === 0) return;
     const at = Date.now() + delayMs;
     for (const s of this.data.screenshots) {
       if (!ids.has(s.id)) continue;
       s.nextRetryAt = at;
-      delete s.serverErrorCount; // another outcome breaks the run of server errors (#426)
-      delete s.firstServerErrorAt;
+      if (answered) {
+        delete s.serverErrorCount;
+        delete s.firstServerErrorAt;
+      }
     }
+    this.scheduleSave();
+  }
+
+  /** The server said "not yet" about this capture: wait `delayMs`, and count it so the next wait is longer (#426). */
+  postponeWaiting(id: string, delayMs: number): void {
+    const entry = this.data.screenshots.find((s) => s.id === id);
+    if (!entry) return;
+    entry.waitCount = (entry.waitCount ?? 0) + 1;
+    entry.nextRetryAt = Date.now() + delayMs;
+    delete entry.serverErrorCount;
+    delete entry.firstServerErrorAt;
     this.scheduleSave();
   }
 

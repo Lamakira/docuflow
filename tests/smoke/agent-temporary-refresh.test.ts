@@ -58,14 +58,16 @@ afterEach(() => {
 
 /** A server whose token refresh answers from a sleeping host's page until `awake`. */
 function stubServer() {
-  const state = { awake: false, starts: 0, stops: [] as string[], presigned: [] as string[] };
+  const state = { awake: false, json500: false, startFails: false, starts: 0, stops: [] as string[], presigned: [] as string[] };
   const fetchMock = vi.fn(async (input: unknown) => {
     const pathname = new URL(String(input)).pathname;
     if (pathname.endsWith("/api/agent/auth/refresh")) {
+      if (state.json500) return Response.json({ message: "Internal error" }, { status: 500 });
       if (!state.awake) return new Response("<html>Not found</html>", { status: 404, headers: { "content-type": "text/html" } });
       return Response.json({ accessToken: "t", expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
     }
     if (pathname.endsWith("/api/agent/timer/start")) {
+      if (state.startFails) return Response.json({ message: "Internal error" }, { status: 500 });
       state.starts++;
       return Response.json({ id: REAL });
     }
@@ -141,11 +143,56 @@ describe("a Timer start whose token refresh fails for a while", () => {
   });
 });
 
+describe("a JSON 500 from the server (#426)", () => {
+  it("keeps a start whose token refresh answers a JSON 500, and syncs it later", async () => {
+    const server = stubServer();
+    server.json500 = true;
+    queue.enqueueTimerCommand({ clientCommandId: "c1", type: "start", entryId: "local-a", crmProjectId: "project-a", taskId: null });
+    await cycles(3);
+    expect(server.starts).toBe(0);
+    expect(queue.pendingTimerCommandCount()).toBe(1);
+    server.json500 = false;
+    server.awake = true;
+    await cycles(2);
+    expect(server.starts).toBe(1);
+    expect(queue.pendingTimerCommandCount()).toBe(0);
+  });
+
+  it("keeps a start the server answers with a JSON 500, and syncs it later", async () => {
+    const server = stubServer();
+    server.awake = true;
+    server.startFails = true;
+    queue.enqueueTimerCommand({ clientCommandId: "c1", type: "start", entryId: "local-a", crmProjectId: "project-a", taskId: null });
+    await cycles(3);
+    expect(queue.pendingTimerCommandCount()).toBe(1);
+    server.startFails = false;
+    await cycles(2);
+    expect(server.starts).toBe(1);
+    expect(queue.pendingTimerCommandCount()).toBe(0);
+  });
+
+  it("treats a capture whose token refresh answers a JSON 500 as a server error, not a failed attempt", async () => {
+    const server = stubServer();
+    server.json500 = true;
+    const shot = path.join(filesDir, "shot.png");
+    fs.writeFileSync(shot, "png");
+    queue.enqueueScreenshot(shot, { timeEntryId: "11111111-1111-4111-8111-111111111111", capturedAt: new Date().toISOString() });
+    await cycles(1);
+    const [kept] = queue.getAllScreenshots();
+    expect(kept.attemptCount).toBe(0);
+    expect(kept.serverErrorCount).toBe(1);
+  });
+});
+
 describe("timerCommandFailure", () => {
   it("keeps a command whose failure is tagged temporary, whatever its text says", () => {
     expect(timerCommandFailure(Object.assign(new Error("Token refresh failed"), { temporary: true }))).toBe("retry");
     // A host's page text means nothing: "not found" there is not the entry's conflict.
     expect(timerCommandFailure(Object.assign(new Error("Server error: not found"), { status: 404, temporary: true }))).toBe("retry");
+  });
+
+  it("keeps a command the server answered with a 5xx", () => {
+    expect(timerCommandFailure(Object.assign(new Error("Internal error"), { status: 500 }))).toBe("retry");
   });
 
   it("still marks an app refusal as failed, and an app conflict as a conflict", () => {

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { timeEntries, timerCommands } from "../../shared/schema";
 import { makeApp } from "../helpers/app";
 import { ownerDb, resetDb } from "../helpers/db";
@@ -155,12 +155,11 @@ describe("late captures (#426)", () => {
     expectOutside(await presign(device, entryId, ago(10)), "paused");
   });
 
-  it("does not take the last heartbeat as the end of a paused entry", async () => {
+  it("takes a capture before a back-dated pause, after heartbeats", async () => {
     const { device, entryId } = await tracking();
     await startedAgo(entryId, 60);
     expect((await heartbeat(device, entryId)).status).toBe(200);
     await act(device, entryId, "pause", ago(20));
-    // Heartbeats reached "now", the pause is back-dated: 30 minutes ago is before it.
     expect((await presign(device, entryId, ago(30))).status).toBe(200);
   });
 
@@ -223,18 +222,49 @@ describe("late captures (#426)", () => {
     expect((await presign(device, entryId, ago(70))).status).toBe(200);
   });
 
-  it("refuses a capture dated in the future, past the clock skew", async () => {
+  it("accepts a future capture on a running entry, and refuses it on a paused one", async () => {
     const { device, entryId } = await tracking();
     await startedAgo(entryId, 60);
 
+    expect((await presign(device, entryId, ago(-10))).status).toBe(200);
+
+    await act(device, entryId, "pause", ago(20));
     const res = await presign(device, entryId, ago(-10));
     expect(res.status).toBe(409);
     expect(res.body).toEqual({
       message: "Screenshot rejected: taken in the future",
-      entryStatus: "running",
+      entryStatus: "paused",
       reason: "captured_in_future",
     });
-    expect((await presign(device, entryId, ago(-2))).status).toBe(200);
+    expect((await presign(device, entryId, ago(-2))).status).toBe(409);
+  });
+
+  it("starts an entry at its start time when its first command is a resume", async () => {
+    const { device, entryId } = await tracking();
+    await startedAgo(entryId, 60);
+    await act(device, entryId, "pause", ago(40));
+    await act(device, entryId, "resume", ago(30));
+    await act(device, entryId, "stop");
+    await ownerDb
+      .delete(timerCommands)
+      .where(and(eq(timerCommands.timeEntryId, entryId), inArray(timerCommands.kind, ["start", "pause"])));
+
+    // Only resume and stop remain: the time before the resume still ran.
+    expect((await presign(device, entryId, ago(50))).status).toBe(200);
+  });
+
+  it("refuses a capturedAt that is not an ISO date", async () => {
+    const { device, entryId } = await tracking();
+    for (const capturedAt of ["1", "yesterday"]) {
+      const res = await device.request.post("/api/agent/screenshots/presign").send({
+        deviceId: device.deviceId,
+        timeEntryId: entryId,
+        capturedAt,
+        clientType: "desktop",
+        clientVersion: "0.1.0",
+      });
+      expect(res.status, capturedAt).toBe(400);
+    }
   });
 
   it("treats an entry whose first command is not a start as started at its start time", async () => {
