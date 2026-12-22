@@ -13,6 +13,7 @@ import { API_BASE, API_BASE_SOURCE, API_HOST } from "../lib/config";
 import { UpdateRequiredGate } from "../lib/agentProtocol";
 import { LinuxTrayIndicator, barShowsText } from "../lib/linuxTrayIndicator";
 import { trayMenuRows, trayTitle, trayTooltip, type TrayRow, type TrayState } from "../lib/trayPresenter";
+import { withActiveTimers } from "../lib/todayBreakdown";
 import {
   INSTANCE_RECORD_FILENAME,
   SHUTDOWN_SIGNALS,
@@ -1744,24 +1745,7 @@ ipcMain.handle("agent:today-breakdown", async () => {
   if (!store.isPaired()) return { ok: false, rows: [] };
   try {
     const rows = await apiClient.getTodayBreakdown();
-    // Overlay live elapsed for each active Timer onto its matching row (#400: a
-    // Task counts its time in full, Simultaneous Time included).
-    for (const timer of store.getTimerState().timers) {
-      const activeRow = timer.taskId ? rows.find((r) => r.taskId === timer.taskId) : undefined;
-      if (activeRow) {
-        (activeRow as any).activeSeconds = timer.elapsedToday;
-      } else {
-        // No row yet, or a Timer with no task: its own row
-        rows.push({
-          projectName: timer.projectName ?? "Unknown Project",
-          taskId: timer.taskId,
-          taskName: timer.taskName,
-          stoppedSeconds: 0,
-          activeSeconds: timer.elapsedToday,
-        } as any);
-      }
-    }
-    return { ok: true, rows };
+    return { ok: true, rows: withActiveTimers(rows, store.getActiveTimersToday()) };
   } catch (err: any) {
     return { ok: false, rows: [], error: err.message };
   }

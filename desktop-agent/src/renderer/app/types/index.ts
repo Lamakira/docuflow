@@ -82,7 +82,7 @@ export interface BreakdownRow {
   taskId: string | null;
   taskName: string | null;
   stoppedSeconds: number;
-  activeSeconds?: number; // only on the currently running row, overlaid by main process
+  activeSeconds?: number; // only on an active Timer's row: its own seconds, stoppedSeconds not included
 }
 
 export interface AgentBridge {
