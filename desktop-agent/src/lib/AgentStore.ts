@@ -148,6 +148,11 @@ interface RuntimeState {
   /** Unix ms timestamp of when the Electron process started. Set once by main via
    *  setSessionStartedAt(). Used to compute "This session" elapsed. */
   sessionStartedAt: number;
+  /**
+   * Each Task's total today when its last Timer left the store, by Task id.
+   * A new start shows it at once, before the server or a fresh list gives it.
+   */
+  taskTotals: Map<string, { seconds: number; dayStartMs: number }>;
 }
 
 const CONFIG_FILENAME = "agent-config.json";
@@ -208,6 +213,7 @@ export class AgentStore {
       simultaneousTodayServerBase: 0,
       workedTodayReadAt: Date.now(),
       sessionStartedAt: Date.now(),
+      taskTotals: new Map(),
     };
   }
 
@@ -317,6 +323,7 @@ export class AgentStore {
     this.data.updateRequired = null;
     this.saveToDisk();
     this.clearTimer();
+    this.runtime.taskTotals.clear();
     this.setWorkedTodayServerBase(0, 0);
   }
 
@@ -419,10 +426,12 @@ export class AgentStore {
         ? { entryId: opts.entryId, timers: this.data.timers.map((t) => ({ ...t })) }
         : null;
       this.closeSessions();
+      this.rememberTaskTotals(this.data.timers);
       this.data.timers = [];
     }
     const startTime = new Date().toISOString();
-    const history = opts.taskAccumulatedToday ?? 0;
+    // The larger one: a list read before the last stop is behind the total remembered.
+    const history = Math.max(opts.taskAccumulatedToday ?? 0, this.rememberedTaskTotal(opts.taskId));
     this.data.timers.push({
       entryId: opts.entryId,
       status: "running",
@@ -516,6 +525,7 @@ export class AgentStore {
     const t = this.find(entryId);
     if (!t) return false;
     this.closeSessions(entryId, at);
+    this.rememberTaskTotals([t]);
     this.data.timers = this.data.timers.filter((x) => x.entryId !== entryId);
     this.data.lastActivityAt = new Date().toISOString();
     this.saveToDisk();
@@ -559,9 +569,36 @@ export class AgentStore {
   /** Stop every timer and clear all active context. */
   clearTimer(): void {
     this.closeSessions();
+    this.rememberTaskTotals(this.data.timers);
     this.data.timers = [];
     this.data.lastActivityAt = new Date().toISOString();
     this.saveToDisk();
+  }
+
+  /**
+   * Keep each Task's total today when its Timer leaves the store, its sessions
+   * closed. Only seconds the server has or will have count: a start it has not
+   * taken yet, or a stop it made itself (`endKnown: false`, seen late), adds
+   * nothing to the history the Timer began with. A Timer begun before today is
+   * left out, its share of today being an estimate.
+   */
+  private rememberTaskTotals(timers: readonly ActiveTimer[], { endKnown = true } = {}): void {
+    const now = Date.now();
+    const dayStartMs = getLocalDayWindowMs(now).startMs;
+    for (const t of timers) {
+      if (!t.taskId || !t.startTime || new Date(t.startTime).getTime() < dayStartMs) continue;
+      if (endKnown && !isLocalEntryId(t.entryId)) {
+        this.runtime.taskTotals.set(t.taskId, { seconds: this.getElapsedTodaySeconds(now, t.entryId), dayStartMs });
+      } else if (t.entryTaskHistoryToday > 0) {
+        this.runtime.taskTotals.set(t.taskId, { seconds: t.entryTaskHistoryToday, dayStartMs });
+      }
+    }
+  }
+
+  /** The Task's total today at its last stop here; 0 when there is none from today. */
+  private rememberedTaskTotal(taskId: string | null): number {
+    const total = taskId ? this.runtime.taskTotals.get(taskId) : undefined;
+    return total && total.dayStartMs === getLocalDayWindowMs().startMs ? total.seconds : 0;
   }
 
   /** Record heartbeat timestamp and persist so crash-recovery end-time is accurate. */
@@ -685,7 +722,9 @@ export class AgentStore {
     const listed = list.filter((s) => s.status === "running" || s.status === "paused");
     const ids = new Set(listed.map((s) => s.entryId));
     for (const t of this.data.timers) {
-      if (!ids.has(t.entryId)) this.closeSessions(t.entryId);
+      if (ids.has(t.entryId)) continue;
+      this.closeSessions(t.entryId);
+      this.rememberTaskTotals([t], { endKnown: false });
     }
 
     const now = Date.now();
@@ -807,6 +846,8 @@ export class AgentStore {
     if (t.startTime) {
       const startMs = new Date(t.startTime).getTime();
       const totalActive = this.getElapsedSeconds(now, t.entryId);
+      // Begun today: all of it is today's, from the first instant, when the span is still empty.
+      if (startMs >= midnight) return totalActive;
       const spanEnd = this.getSpanWallEndMs(t, now);
       const totalWallMs = Math.max(1, spanEnd - startMs);
       const overlapStart = Math.max(startMs, midnight);
