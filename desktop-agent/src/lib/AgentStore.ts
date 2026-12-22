@@ -20,6 +20,7 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { getLocalDayKey, getLocalDayWindowMs } from "./dayBoundary";
+import type { ActiveTimerToday } from "./todayBreakdown";
 import { pausedSince } from "./pausedTimer";
 import type { SavedUpdateRequired } from "./agentProtocol";
 import {
@@ -798,15 +799,19 @@ export class AgentStore {
    */
   getElapsedSeconds(now = Date.now(), entryId?: string): number {
     const t = this.find(entryId);
-    if (!t) return 0;
+    return t ? (t.entryServerBase ?? 0) + this.sessionSeconds(t.entryId, now) : 0;
+  }
+
+  /** Seconds of a Timer's local sessions, the open one up to `now`. */
+  private sessionSeconds(entryId: string, now: number): number {
     const sessionMs = this.data.sessions
-      .filter((s) => s.entryId === t.entryId)
+      .filter((s) => s.entryId === entryId)
       .reduce((acc, s) => {
         const start = new Date(s.startTime).getTime();
         const end = s.endTime ? new Date(s.endTime).getTime() : now;
         return acc + Math.max(0, end - start);
       }, 0);
-    return (t.entryServerBase ?? 0) + Math.floor(sessionMs / 1000);
+    return Math.floor(sessionMs / 1000);
   }
 
   /**
@@ -838,14 +843,17 @@ export class AgentStore {
    */
   getElapsedTodaySeconds(now = Date.now(), entryId?: string): number {
     const t = this.find(entryId);
-    if (!t) return 0;
+    return t ? this.elapsedToday(t, t.entryServerBase ?? 0, now) : 0;
+  }
 
+  /** Today's share of `serverBase` seconds and the Timer's local sessions. */
+  private elapsedToday(t: ActiveTimer, serverBase: number, now: number): number {
     const { startMs: midnight, endMs } = getLocalDayWindowMs(now);
     const endMsClamped = Math.min(endMs, now);
 
     if (t.startTime) {
       const startMs = new Date(t.startTime).getTime();
-      const totalActive = this.getElapsedSeconds(now, t.entryId);
+      const totalActive = serverBase + this.sessionSeconds(t.entryId, now);
       // Begun today: all of it is today's, from the first instant, when the span is still empty.
       if (startMs >= midnight) return totalActive;
       const spanEnd = this.getSpanWallEndMs(t, now);
@@ -862,7 +870,7 @@ export class AgentStore {
     const entryStartedToday =
       entrySessions.length === 0 ||
       new Date(entrySessions[0].startTime).getTime() >= midnight;
-    const base = entryStartedToday ? (t.entryServerBase ?? 0) : 0;
+    const base = entryStartedToday ? serverBase : 0;
 
     const sessionMs = entrySessions.reduce((acc, s) => {
       const start = new Date(s.startTime).getTime();
@@ -934,6 +942,16 @@ export class AgentStore {
       anchor,
       now,
     ).any;
+  }
+
+  /** Active Timers with their own seconds today, without their Task's stopped entries. */
+  getActiveTimersToday(now = Date.now()): ActiveTimerToday[] {
+    return this.data.timers.map((t) => ({
+      projectName: t.projectName,
+      taskId: t.taskId,
+      taskName: t.taskName,
+      ownSecondsToday: this.elapsedToday(t, (t.entryServerBase ?? 0) - (t.entryTaskHistoryToday ?? 0), now),
+    }));
   }
 
   /**
