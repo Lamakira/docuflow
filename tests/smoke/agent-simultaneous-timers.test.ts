@@ -583,6 +583,65 @@ describe("queued starts carry their mode, and a refused start is dropped", () =>
     store.discardTimer(E3);
     expect(store.getTimers()).toEqual([]);
   });
+
+  it.each([
+    [404, "Project not found"],
+    [400, "Invalid task for this project"],
+    [400, "Cannot start timer on an archived task"],
+    [400, "taskId is required"],
+    [undefined, "Forbidden"], // ApiClient throws an ordinary 403 with no status
+  ])("drops a start refused with %s %s like a 409", async (status, message) => {
+    run("local-b", "b");
+    queue.enqueueTimerCommand({ clientCommandId: "c1", type: "start", entryId: "local-b", crmProjectId: "project-b", taskId: "b" });
+    const startTimer = vi.fn(async () => {
+      throw Object.assign(new Error(message), status ? { status } : {});
+    });
+    expect(await drain({ startTimer })).toEqual([message]);
+    expect(store.getTimers()).toEqual([]);
+    expect(queue.pendingTimerCommandCount()).toBe(0);
+    expect(await drain({ startTimer })).toEqual([]);
+    expect(startTimer).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives back the Timers a switch refused with 400 had stopped here", async () => {
+    run(E1, "a");
+    run("local-c", "c", "switch");
+    queue.enqueueTimerCommand({ clientCommandId: "c1", type: "start", entryId: "local-c", crmProjectId: "project-c", taskId: "c" });
+    const startTimer = vi.fn(async () => {
+      throw Object.assign(new Error("Cannot start timer on an archived task"), { status: 400 });
+    });
+    await drain({ startTimer });
+    expect(store.getTimers().map((t) => [t.entryId, t.status])).toEqual([[E1, "running"]]);
+    expect(store.getSessions().some((s) => s.entryId === E1 && s.endTime === null)).toBe(true);
+  });
+
+  it("keeps a start the host answered with nothing, and syncs it later", async () => {
+    run("local-b", "b");
+    queue.enqueueTimerCommand({ clientCommandId: "c1", type: "start", entryId: "local-b", crmProjectId: "project-b", taskId: "b" });
+    const startTimer = vi.fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({ id: E2, taskAccumulatedToday: 0 });
+    expect(await drain({ startTimer })).toEqual([]);
+    expect(queue.pendingTimerCommandCount()).toBe(1);
+    expect(store.getTimers().map((t) => [t.entryId, t.status])).toEqual([["local-b", "running"]]);
+    await drain({ startTimer });
+    expect(queue.pendingTimerCommandCount()).toBe(0);
+    expect(store.getTimers().map((t) => [t.entryId, t.status])).toEqual([[E2, "running"]]);
+  });
+
+  it("treats a pause answered not found as done, not as a refused start", async () => {
+    run(E1, "a");
+    queue.enqueueTimerCommand({ clientCommandId: "c1", type: "pause", entryId: E1 });
+    const synced = vi.spyOn(queue, "markTimerCommandSynced");
+    const failed = vi.spyOn(queue, "failTimerCommand");
+    const pauseTimer = vi.fn(async () => {
+      throw Object.assign(new Error("Time entry not found"), { status: 404 });
+    });
+    expect(await drain({ pauseTimer })).toEqual([]);
+    expect(synced).toHaveBeenCalledWith("c1", undefined);
+    expect(failed).not.toHaveBeenCalled();
+    expect(store.getTimers().map((t) => t.entryId)).toEqual([E1]);
+  });
 });
 
 describe("wiring (source)", () => {
