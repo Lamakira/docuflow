@@ -23,6 +23,7 @@ import type { ActiveTimerState, Project, Task } from '../../app/types';
 import { Panel, PanelHead, PanelBody, PanelRow, Pager } from '../components/Panel';
 import { useUi } from '../ui/UiContext';
 import { createFromTimerPanel, mergeTaskRead } from '../../../lib/createFromTimerPanel';
+import { searchAfterOpening } from '../../../lib/searchAfterOpening';
 import { addConflictNote, startChoice, type StartMode } from '../../../lib/simultaneousTimers';
 import { useActiveTask } from '../ui/useActiveTask';
 import { useFitCount } from '../ui/useFitCount';
@@ -531,7 +532,10 @@ export function TimerPanel() {
                     onClick={() => {
                       setCreating(false);
                       if (projectOnly) requestStart(project.name, project.id, null, (mode) => startProject(project, mode));
-                      else setOpenProjectId(project.id);
+                      else {
+                        setSearch(searchAfterOpening(search, project.name));
+                        setOpenProjectId(project.id);
+                      }
                     }}
                   />
                 );
