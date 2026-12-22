@@ -64,7 +64,7 @@ export class SyncWorker {
     this.onTimerCommandSynced = cb;
   }
 
-  /** Called when the server refuses a start (409, #400); the local Timer is already gone. */
+  /** Called when the server refuses a start, whatever the status (#400); the local Timer is already gone. */
   setOnTimerStartRefused(cb: (message: string) => void): void {
     this.onTimerStartRefused = cb;
   }
@@ -125,11 +125,12 @@ export class SyncWorker {
 
   /**
    * FIFO drain of pending timer commands.
-   * Breaks on any failure (FIFO invariant — pause/stop cannot reach server before start).
-   * Treats semantic conflicts (already paused, etc.) as success.
+   * Breaks on any failure but a refused start (FIFO invariant — pause/stop cannot reach server before start).
+   * Treats semantic conflicts (already paused, etc.) as success, except for a
+   * start: any refused start is dropped with its local Timer and the drain goes on.
    * A command that never reached the server (network down, 502-504, a host
    * answering in the app's stead, token refresh included) stays queued for the
-   * next cycle; a refusal is marked failed (#333, #426).
+   * next cycle; a refused pause, resume or stop is marked failed (#333, #426).
    */
   private async drainTimerCommands(): Promise<void> {
     // eslint-disable-next-line no-constant-condition
@@ -153,6 +154,8 @@ export class SyncWorker {
             cmd.clientCommandId,
             cmd.mode,
           );
+          // A sleeping host can answer 200 with a page; the clientCommandId makes the retry safe.
+          if (!entry?.id) throw hostAnsweredNothing("timer start");
           if (cmd.entryId) this.store.startTaken(cmd.entryId);
           // Propagate real server ID to store + subsequent pending commands
           if (cmd.entryId && cmd.entryId !== entry.id) {
@@ -183,17 +186,17 @@ export class SyncWorker {
         }
       } catch (error: any) {
         const msg: string = error.message ?? "";
-        // A refused start (409: option off, three Timers, task already tracked…) is
-        // not recorded on the server (#400): drop it and its local Timer, never retry.
-        // Commands queued behind it on its placeholder fail in turn above.
-        if (cmd.type === "start" && error?.status === 409) {
+        const failure = timerCommandFailure(error);
+        // A refused start, "not found" included, is not recorded on the server (#400):
+        // drop it and its local Timer, never retry. Commands queued behind it on its
+        // placeholder fail in turn above.
+        if (cmd.type === "start" && failure !== "retry") {
           if (cmd.entryId) this.store.discardTimer(cmd.entryId);
           this.queue.failTimerCommand(cmd.clientCommandId, msg);
           this.onTimerStartRefused?.(msg);
           console.warn(`[SyncWorker] timer.start refused: ${msg}`);
           continue;
         }
-        const failure = timerCommandFailure(error);
         // Semantic conflicts (entry already in desired state) → treat as success
         if (failure === "conflict") {
           this.markSynced(cmd);
@@ -539,7 +542,7 @@ interface ScreenshotPass {
   lastServerError: string;
 }
 
-/** The host answered 200 without the answer: it is not the app that replied, so the capture may be tried again. */
+/** The host answered 200 without the answer: it is not the app that replied, so the capture or command may be tried again. */
 function hostAnsweredNothing(step: string): Error {
   return Object.assign(new Error(`The server did not answer the ${step}`), { temporary: true });
 }

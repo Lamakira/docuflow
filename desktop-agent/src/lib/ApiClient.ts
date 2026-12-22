@@ -309,7 +309,7 @@ export class ApiClient {
 
   /**
    * `mode: "add"` keeps the User's other Timers; absent (or "switch") stops them.
-   * A refused start answers 409 `{ code, message }` and is not recorded (#400).
+   * A refused start (409 `{ code, message }`, or a 400, 403 or 404) is not recorded (#400).
    */
   async startTimer(
     crmProjectId: string,
