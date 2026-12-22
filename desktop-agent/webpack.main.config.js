@@ -46,5 +46,8 @@ module.exports = {
   // packageAfterCopy copies in, its .node binary unpacked from the asar.
   externals: {
     'uiohook-napi': 'commonjs uiohook-napi',
+    // Optional native module of the D-Bus library, for a kind of bus address no
+    // supported desktop uses. Missing at runtime, the tray falls back to its icon.
+    'abstract-socket': 'commonjs abstract-socket',
   },
 };

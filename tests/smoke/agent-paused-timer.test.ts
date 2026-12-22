@@ -147,7 +147,7 @@ describe("wiring (source)", () => {
   it("stops it on resume, IPC and tray alike", () => {
     expect(body(/function resumeActiveTimer/)).toContain('stopPausedEntryFromPreviousDay("resume")');
     expect(main).toContain('ipcMain.handle("agent:timer-resume"');
-    expect(body(/label: "Resume timer"/)).toContain('stopPausedEntryFromPreviousDay("tray-resume")');
+    expect(body(/case "resume":/)).toContain('stopPausedEntryFromPreviousDay("tray-resume")');
   });
 
   it("shares the stop path with agent:timer-stop and runs the reminder interval", () => {
