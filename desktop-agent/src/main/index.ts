@@ -11,6 +11,8 @@ import os from "os";
 import { randomUUID } from "node:crypto";
 import { API_BASE, API_BASE_SOURCE, API_HOST } from "../lib/config";
 import { UpdateRequiredGate } from "../lib/agentProtocol";
+import { LinuxTrayIndicator, barShowsText } from "../lib/linuxTrayIndicator";
+import { trayMenuRows, trayTitle, trayTooltip, type TrayRow, type TrayState } from "../lib/trayPresenter";
 import {
   INSTANCE_RECORD_FILENAME,
   SHUTDOWN_SIGNALS,
@@ -121,6 +123,9 @@ import {
 let mainWindow: BrowserWindow | null = null;
 let widgetWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
+/** Linux only: the indicator with text beside the icon. `tray` is its fallback. */
+let linuxTray: LinuxTrayIndicator | null = null;
+let trayTick: ReturnType<typeof setInterval> | null = null;
 /** Set by the user clicking ×. Cleared when the timer stops so the next session shows the widget again. */
 let widgetDismissed = false;
 /**
@@ -547,73 +552,109 @@ function loadTrayImage(status?: string) {
   return image;
 }
 
-function rebuildTrayMenu(): void {
-  if (!tray) return;
+/** What the tray shows, read afresh: the time comes from the sessions, not from a counter. */
+function trayState(): TrayState {
+  const { status, entryId, timers } = store.getTimerState();
+  return { isPaired: store.isPaired(), status, entryId, timers };
+}
 
-  const timerStatus = store.getTimerStatus();
-  const isPaired = store.isPaired();
-
-  // Runs on every state push, so the icon tracks the timer without extra wiring.
-  const icon = loadTrayImage(isPaired ? timerStatus : undefined);
-  if (!icon.isEmpty()) tray.setImage(icon);
-  tray.setToolTip(
-    !isPaired
-      ? "DocuFlow — not signed in"
-      : timerStatus === "running"
-        ? "DocuFlow — tracking"
-        : timerStatus === "paused"
-          ? "DocuFlow — paused"
-          : "DocuFlow — not tracking",
-  );
-
-  const timerItems: Electron.MenuItemConstructorOptions[] = [];
-
-  if (isPaired) {
-    if (timerStatus === "running") {
-      timerItems.push({
-        label: store.getRunningEntryIds().length > 1 ? "Pause all timers" : "Pause timer",
-        click: async () => {
-          const paused = store.pauseRunningTimers();
-          if (paused.length === 0) return;
-          for (const entryId of paused) {
-            queue.enqueueTimerCommand({ clientCommandId: randomUUID(), type: "pause", entryId });
-          }
-          pushStateToRenderer();
-          syncWorker?.triggerSync();
-        },
-      });
-    } else if (timerStatus === "paused") {
-      timerItems.push({
-        label: "Resume timer",
-        click: async () => {
-          stopPausedEntryFromPreviousDay("tray-resume");
-          // Every Timer an away or idle pause stopped; otherwise the latest
-          // paused Timer, as the tooltip and the widget show it.
-          if (awayResumeTargets(idlePausedEntryIds, store.getTimers()).length > 0) resumeTimerAfterIdle();
-          else resumeActiveTimer();
-        },
-      });
-    } else {
-      timerItems.push({
-        label: "Start timer…",
-        click: () => showMainWindow(),
-      });
+function selectTrayRow(key: string): void {
+  switch (key) {
+    case "pause": {
+      const paused = store.pauseRunningTimers();
+      if (paused.length === 0) return;
+      for (const entryId of paused) {
+        queue.enqueueTimerCommand({ clientCommandId: randomUUID(), type: "pause", entryId });
+      }
+      pushStateToRenderer();
+      syncWorker?.triggerSync();
+      return;
     }
-    timerItems.push({ type: "separator" });
+    case "resume":
+      stopPausedEntryFromPreviousDay("tray-resume");
+      // Every Timer an away or idle pause stopped; otherwise the latest
+      // paused Timer, as the tooltip and the widget show it.
+      if (awayResumeTargets(idlePausedEntryIds, store.getTimers()).length > 0) resumeTimerAfterIdle();
+      else resumeActiveTimer();
+      return;
+    case "quit":
+      hardQuit("tray quit");
+      return;
+    default:
+      // "Show Agent", "Start timer…" and the tracked tasks.
+      showMainWindow();
   }
+}
 
-  const contextMenu = Menu.buildFromTemplate([
-    { label: "Show Agent", click: () => showMainWindow() },
-    { label: "Status: " + (isPaired ? "Connected" : "Not paired"), enabled: false },
-    { type: "separator" },
-    ...timerItems,
-    { label: "Quit", click: () => { hardQuit("tray quit"); } },
-  ]);
+/** The same rows as an Electron menu. `&` marks a mnemonic there, so it is doubled. */
+function electronTrayMenu(rows: TrayRow[]): Menu {
+  return Menu.buildFromTemplate(rows.map((row) => row.kind === "separator"
+    ? { type: "separator" as const }
+    : { label: row.label.replace(/&/g, "&&"), enabled: row.enabled, click: () => selectTrayRow(row.key) }));
+}
 
-  tray.setContextMenu(contextMenu);
+/** Every second while a Timer runs: the time alone, never the icon or the menu's rows. */
+function updateTrayTime(): void {
+  const state = trayState();
+  if (linuxTray?.isAvailable) {
+    linuxTray.setTitle(trayTitle(state));
+    if (linuxTray.isMenuOpen) linuxTray.setMenu(trayMenuRows(state));
+    return;
+  }
+  if (!tray) return;
+  tray.setToolTip(trayTooltip(state));
+  if (process.platform === "darwin") tray.setTitle(trayTitle(state), { fontType: "monospacedDigit" });
+}
+
+function rebuildTrayMenu(): void {
+  const state = trayState();
+  const status = state.isPaired ? state.status : undefined;
+
+  if (linuxTray?.isAvailable) {
+    linuxTray.setIcon(getTrayIconPath(status));
+    linuxTray.setMenu(trayMenuRows(state));
+  } else if (tray) {
+    // Runs on every state push, so the icon tracks the timer without extra wiring.
+    const icon = loadTrayImage(status);
+    if (!icon.isEmpty()) tray.setImage(icon);
+    // macOS and Windows build the menu as it opens (createTray); Linux needs it
+    // set beforehand, so its rows carry no time that would go stale.
+    if (process.platform === "linux") tray.setContextMenu(electronTrayMenu(trayMenuRows(state, { withTime: false })));
+  }
+  updateTrayTime();
+
+  const ticking = state.isPaired && state.status === "running";
+  if (ticking && !trayTick) trayTick = setInterval(updateTrayTime, 1_000);
+  if (!ticking && trayTick) {
+    clearInterval(trayTick);
+    trayTick = null;
+  }
 }
 
 function createTray(): void {
+  if (process.platform !== "linux" || !barShowsText(process.env)) {
+    createElectronTray();
+    return;
+  }
+  linuxTray = new LinuxTrayIndicator({
+    onSelect: selectTrayRow,
+    onActivate: showMainWindow,
+    onMenuOpening: () => linuxTray?.setMenu(trayMenuRows(trayState())),
+    // Never both: two DocuFlow icons side by side.
+    onAvailable: (available) => {
+      if (available) {
+        tray?.destroy();
+        tray = null;
+      } else if (!tray) {
+        createElectronTray();
+      }
+      rebuildTrayMenu();
+    },
+  });
+  linuxTray.start();
+}
+
+function createElectronTray(): void {
   try {
     // tray-icon.png is a 32×32 PNG of the DocuFlow mark on its Case Ink tile.
     // On macOS the menu bar is ~22pt tall, so resize down to 16×16 to avoid
@@ -626,9 +667,10 @@ function createTray(): void {
     return;
   }
 
-  tray.setToolTip("DocuFlow Desktop Agent");
+  const popUpMenu = () => tray?.popUpContextMenu(electronTrayMenu(trayMenuRows(trayState())));
+  tray.on("click", process.platform === "darwin" ? popUpMenu : showMainWindow);
+  if (process.platform !== "linux") tray.on("right-click", popUpMenu);
   rebuildTrayMenu();
-  tray.on("click", () => showMainWindow());
 }
 
 // ─── Workers ───
