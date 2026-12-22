@@ -575,13 +575,23 @@ export class AgentStore {
     this.saveToDisk();
   }
 
-  /** Keep the totals today of Timers about to leave the store, their sessions closed. */
-  private rememberTaskTotals(timers: readonly ActiveTimer[]): void {
+  /**
+   * Keep each Task's total today when its Timer leaves the store, its sessions
+   * closed. Only seconds the server has or will have count: a start it has not
+   * taken yet, or a stop it made itself (`endKnown: false`, seen late), adds
+   * nothing to the history the Timer began with. A Timer begun before today is
+   * left out, its share of today being an estimate.
+   */
+  private rememberTaskTotals(timers: readonly ActiveTimer[], { endKnown = true } = {}): void {
     const now = Date.now();
     const dayStartMs = getLocalDayWindowMs(now).startMs;
     for (const t of timers) {
-      if (!t.taskId) continue;
-      this.runtime.taskTotals.set(t.taskId, { seconds: this.getElapsedTodaySeconds(now, t.entryId), dayStartMs });
+      if (!t.taskId || !t.startTime || new Date(t.startTime).getTime() < dayStartMs) continue;
+      if (endKnown && !isLocalEntryId(t.entryId)) {
+        this.runtime.taskTotals.set(t.taskId, { seconds: this.getElapsedTodaySeconds(now, t.entryId), dayStartMs });
+      } else if (t.entryTaskHistoryToday > 0) {
+        this.runtime.taskTotals.set(t.taskId, { seconds: t.entryTaskHistoryToday, dayStartMs });
+      }
     }
   }
 
@@ -714,7 +724,7 @@ export class AgentStore {
     for (const t of this.data.timers) {
       if (ids.has(t.entryId)) continue;
       this.closeSessions(t.entryId);
-      this.rememberTaskTotals([t]);
+      this.rememberTaskTotals([t], { endKnown: false });
     }
 
     const now = Date.now();

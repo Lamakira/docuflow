@@ -92,4 +92,48 @@ describe("The Task's total today at the moment a Timer starts", () => {
     start("entry-2");
     expect(store.getTimerState().elapsedToday).toBe(0);
   });
+
+  it("does not remember seconds the server never recorded (stopped before the start synced)", () => {
+    start("local-1", "task-1", 100);
+    vi.advanceTimersByTime(600_000);
+    store.stopTimer("local-1");
+    start("local-2");
+    expect(store.getTimerState().elapsedToday).toBe(100);
+  });
+
+  it("does not remember a refused start stopped before the refusal", () => {
+    start("local-1");
+    vi.advanceTimersByTime(600_000);
+    store.stopTimer("local-1");
+    store.discardTimer("local-1");
+    start("local-2");
+    expect(store.getTimerState().elapsedToday).toBe(0);
+  });
+
+  it("does not count the time until it learns of a stop made elsewhere", () => {
+    start("entry-1", "task-1", 100);
+    vi.advanceTimersByTime(2 * 3600_000);
+    store.applyServerTimers([]);
+    start("entry-2", "task-1", 160);
+    expect(store.getTimerState().elapsedToday).toBe(160);
+  });
+
+  it("keeps the total remembered here when a Timer of the same Task ran elsewhere", () => {
+    start("entry-1", "task-1", 100);
+    vi.advanceTimersByTime(60_000);
+    store.stopTimer("entry-1");
+    store.applyServerTimers([{ entryId: "web-1", status: "running", duration: 5, taskId: "task-1", startTime: new Date().toISOString() }]);
+    store.applyServerTimers([]);
+    start("entry-2");
+    expect(store.getTimerState().elapsedToday).toBe(160);
+  });
+
+  it("does not carry yesterday's share of a Timer that crossed midnight", () => {
+    vi.setSystemTime(new Date(2026, 11, 22, 23, 30, 0));
+    start("entry-1", "task-1", 7200);
+    vi.setSystemTime(new Date(2026, 11, 23, 0, 30, 0));
+    store.stopTimer("entry-1");
+    start("entry-2", "task-1", 1800);
+    expect(store.getTimerState().elapsedToday).toBe(1800);
+  });
 });
