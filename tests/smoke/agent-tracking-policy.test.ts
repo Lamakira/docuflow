@@ -53,7 +53,12 @@ function at(hhmm: string): Date {
 describe("Tracking Policy defaults (#293)", () => {
   it("mirrors the server's defaults so an unreached server changes nothing", () => {
     // The low-activity threshold is read by the gallery only; the Device never receives it (#341).
-    const { lowActivityThresholdPercent: _readByGallery, ...captureRules } = DEFAULT_SCREENSHOT_POLICY;
+    // Nor how long the server keeps images (#68).
+    const {
+      lowActivityThresholdPercent: _readByGallery,
+      retentionMonths: _keptByServer,
+      ...captureRules
+    } = DEFAULT_SCREENSHOT_POLICY;
     expect(DEFAULT_TRACKING_POLICY).toEqual({ ...captureRules, activityCaptureEnabled: true });
   });
 

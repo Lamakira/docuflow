@@ -85,6 +85,7 @@ import { useV2Chrome } from "./V2Shell";
 import { V2CompactEmpty, V2EmptyLine, V2EmptyState } from "./V2EmptyState";
 import { V2FormDialog } from "./V2FormDialog";
 import { V2FilterSelect, V2_SELECT_NONE } from "./V2Select";
+import { V2CaptureImage } from "./V2CaptureImage";
 import { Button } from "@/components/ui/button";
 import {
   AlertDialog,
@@ -108,6 +109,7 @@ type ScreenshotRow = {
   capturedAt: Date | string | null;
   userId: string;
   deletedAt?: Date | string | null;
+  imagePurgedAt?: Date | string | null;
 };
 type DailyUpdatesQuery = {
   capabilityMiss: boolean;
@@ -3167,7 +3169,7 @@ function EvidenceTile({ tile }: { tile: DossierModel["evidence"]["tiles"][number
     <div className="df-evidence-tile">
       <div className="df-evidence-frame" data-kind={tile.kind}>
         {tile.kind === "screenshot" ? (
-          <img src={`/api/time-tracking/screenshots/${tile.id}/image`} alt="" />
+          <V2CaptureImage src={`/api/time-tracking/screenshots/${tile.id}/image`} alt="" kept={tile.imageKept} />
         ) : null}
         <span className="df-mono">{tile.kind === "idle" ? "IDLE" : "SCREENSHOT"}</span>
       </div>

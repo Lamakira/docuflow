@@ -26,6 +26,8 @@ const GLOBAL_ALLOWLIST = [
 
 const NOT_WORKSPACE_OWNED = [
   ...GLOBAL_ALLOWLIST,
+  // Outlives the Workspaces it names, and an entry may name none (#68, migration 0046).
+  "erasure_journal",
   "workspaces",
   "capabilities",
   "devices",

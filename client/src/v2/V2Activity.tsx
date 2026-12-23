@@ -26,6 +26,7 @@ import {
   activityPaging,
   activityTabs,
   batchFailureCopy,
+  batchSkippedCopy,
   clearActivityFacets,
   composeActivity,
   composeActivityGallery,
@@ -389,21 +390,27 @@ function ActivityDestination({ tab }: { tab: ActivityTabId }) {
   /**
    * Batch download saves each capture in turn. The BFF serves one capture per
    * request, so there is no archive endpoint to invent here. It goes on past a
-   * failure and says so once at the end.
+   * failure and says so once at the end. A capture whose image left storage is
+   * skipped, never requested.
    */
   async function onBatchDownload() {
-    const tiles = gallery.groups.flatMap((group) => group.tiles).filter((tile) => tile.selected);
-    setDownloading(true);
+    const selected = gallery.groups.flatMap((group) => group.tiles).filter((tile) => tile.selected);
+    const tiles = selected.filter((tile) => tile.imageKept);
     let failed = 0;
-    try {
-      for (const tile of tiles) {
-        if (!(await saveCapture(tile))) failed += 1;
+    if (tiles.length > 0) {
+      setDownloading(true);
+      try {
+        for (const tile of tiles) {
+          if (!(await saveCapture(tile))) failed += 1;
+        }
+      } finally {
+        setDownloading(false);
       }
-    } finally {
-      setDownloading(false);
     }
     const message = batchFailureCopy(failed, tiles.length);
     if (message) notify.error(null, { fallback: message });
+    const skippedMessage = batchSkippedCopy(selected.length - tiles.length);
+    if (skippedMessage) notify.info(skippedMessage);
   }
 
   const viewer = gallery.viewer;
@@ -670,7 +677,7 @@ function ActivityDestination({ tab }: { tab: ActivityTabId }) {
               >
                 <div className="df-activity-expand-inner">
                   <div className="df-activity-detail">
-                    {openedRows.has(row.id) ? <V2CaptureImage src={row.imageSrc} alt="" lazy /> : null}
+                    {openedRows.has(row.id) ? <V2CaptureImage src={row.imageSrc} alt="" kept={row.imageKept} lazy /> : null}
                     <div className="df-detail-pairs">
                       <div className="df-detail-pair">
                         <span>Project</span>
@@ -834,7 +841,7 @@ function ActivityGallery({
                       onOpen(tile.id);
                     }}
                   >
-                    <V2CaptureImage src={tile.imageSrc} alt="" lazy />
+                    <V2CaptureImage src={tile.imageSrc} alt="" kept={tile.imageKept} lazy />
                   </button>
                   <span className="df-gallery-meta">
                     <Checkbox
@@ -846,21 +853,24 @@ function ActivityGallery({
                     <span className="df-mono df-meta df-gallery-when" title={`${tile.when} · ${tile.who}`}>
                       {tile.when} · {tile.who}
                     </span>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="outline"
-                          size="icon"
-                          type="button"
-                          onClick={() => onSave(tile)}
-                          aria-label={`Download the capture from ${tile.when}`}
-                          className="df-btn df-gallery-download"
-                        >
-                          <Download width={16} height={16} strokeWidth={1.6} aria-hidden />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent className="df-v2 df-tooltip">Download</TooltipContent>
-                    </Tooltip>
+                    {/* Nothing to download once the image left storage (#68); the frame says so. */}
+                    {tile.imageKept ? (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            type="button"
+                            onClick={() => onSave(tile)}
+                            aria-label={`Download the capture from ${tile.when}`}
+                            className="df-btn df-gallery-download"
+                          >
+                            <Download width={16} height={16} strokeWidth={1.6} aria-hidden />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent className="df-v2 df-tooltip">Download</TooltipContent>
+                      </Tooltip>
+                    ) : null}
                   </span>
                   <span className="df-gallery-provenance" title={`${tile.project} · ${tile.task}`}>{tile.project} · {tile.task}</span>
                   <span className="df-gallery-facts">
@@ -1001,7 +1011,7 @@ function CaptureViewer({
             <DialogDescription className="df-mono df-meta">{viewer.position}</DialogDescription>
           </DialogHeader>
           <div className="df-capture-viewer-frame">
-            <V2CaptureImage src={viewer.tile.imageSrc} alt={`Capture from ${viewer.tile.when}`} />
+            <V2CaptureImage src={viewer.tile.imageSrc} alt={`Capture from ${viewer.tile.when}`} kept={viewer.tile.imageKept} />
           </div>
           <div className="df-capture-viewer-meta">
             <div className="df-detail-pair">
@@ -1094,10 +1104,12 @@ function CaptureViewer({
             >
               Next
             </Button>
-            <Button variant="default" type="button" className="df-btn" onClick={() => onSave(viewer.tile)}>
-              <Download strokeWidth={1.6} aria-hidden />
-              Download
-            </Button>
+            {viewer.tile.imageKept ? (
+              <Button variant="default" type="button" className="df-btn" onClick={() => onSave(viewer.tile)}>
+                <Download strokeWidth={1.6} aria-hidden />
+                Download
+              </Button>
+            ) : null}
           </DialogFooter>
         </DialogContent>
       ) : null}

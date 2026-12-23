@@ -103,6 +103,7 @@ export type DossierScreenshot = {
   userId: string;
   deletedAt?: Date | string | null;
   entryIdleTime?: number | null;
+  imagePurgedAt?: Date | string | null;
 };
 
 export type DossierTimeEntry = {
@@ -428,7 +429,7 @@ export type DossierModel = {
     meta: string | null;
   };
   evidence: {
-    tiles: Array<{ id: string; kind: "screenshot" | "idle"; caption: string }>;
+    tiles: Array<{ id: string; kind: "screenshot" | "idle"; caption: string; imageKept: boolean }>;
     /** Every screenshot on the Project, not the page fetched (F48). */
     total: number;
     /** The Activity page filtered to this Project, offered when there are more than the tiles. */
@@ -1309,6 +1310,7 @@ export function composeDossier(input: DossierInput): DossierModel {
           id: shot.id,
           kind: "screenshot" as const,
           caption: [when, who].filter(Boolean).join(" · "),
+          imageKept: !shot.imagePurgedAt,
         };
       }),
       total: evidenceTotal,

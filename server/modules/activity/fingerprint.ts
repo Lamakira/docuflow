@@ -104,6 +104,8 @@ export async function backfillScreenshotFingerprints(
           inWorkspace(timeEntryScreenshots),
           isNull(timeEntryScreenshots.perceptualHash),
           isNull(timeEntryScreenshots.deletedAt),
+          // No image to read once it has left storage (#68).
+          isNull(timeEntryScreenshots.imagePurgedAt),
           sql`${timeEntryScreenshots.storageKey} NOT LIKE 'pending-%'`,
           gt(timeEntryScreenshots.id, afterId)
         )

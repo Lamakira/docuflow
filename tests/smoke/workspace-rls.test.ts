@@ -27,9 +27,13 @@ const GLOBAL_ALLOWLIST = [
 /** The Worker's queue claims across Workspaces; migration 0041 takes it out of RLS (#323). */
 const QUEUE_WITHOUT_RLS = ["jobs", "dead_letters"] as const;
 
+/** Drained after a Workspace is deleted, so no foreign key and no RLS (#68, migration 0046). */
+const OUTLIVES_ITS_WORKSPACE = ["capture_image_purges", "erasure_journal"] as const;
+
 const NOT_WORKSPACE_OWNED = [
   ...GLOBAL_ALLOWLIST,
   ...QUEUE_WITHOUT_RLS,
+  ...OUTLIVES_ITS_WORKSPACE,
   "workspaces",
   "capabilities",
   "devices",
@@ -459,6 +463,7 @@ describe("workspace RLS", () => {
       "app_invitations_for_email",
       "app_memberships_for_user",
       "app_notification_workspace_for_user",
+      "app_storage_key_in_use",
       "app_time_entry_workspace_for_user",
       "app_workspace_for_api_key",
       "app_workspace_for_pairing_code",

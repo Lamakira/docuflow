@@ -77,6 +77,29 @@ describe("DESIGN.md › Surfaces", () => {
     const withoutFallbacks = css.replace(/@supports not selector\(::-webkit-scrollbar\)\s*\{[\s\S]*?\n\}/g, "");
     expect(withoutFallbacks).not.toMatch(/scrollbar-width:\s*thin/);
   });
+
+  it("draws a capture's image only through V2CaptureImage", () => {
+    const screens = readdirSync(v2Dir).filter((name) => name.endsWith(".tsx"));
+    const offenders = screens.flatMap((name) => {
+      const text = readFileSync(join(v2Dir, name), "utf8");
+      const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+      const found = text.includes("Image no longer kept") ? [`${name}: writes the copy by hand`] : [];
+      const visit = (node: ts.Node) => {
+        if (
+          name !== "V2CaptureImage.tsx" &&
+          (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) &&
+          node.tagName.getText() === "img" &&
+          /time-tracking\/screenshots|imageSrc/.test(node.getText())
+        ) {
+          found.push(`${name}: ${node.getText()}`);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+      return found;
+    });
+    expect(offenders).toEqual([]);
+  });
 });
 
 describe("DESIGN.md › Spacing & layout", () => {

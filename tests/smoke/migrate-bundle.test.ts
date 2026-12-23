@@ -155,9 +155,10 @@ describe("dist/migrate.mjs", () => {
     // The SQL really ran, out of the copied journal rather than a checkout.
     expect(await tableExists(probe, "users")).toBe(true);
 
-    // Every real run then re-asserts that the queue tables sit outside RLS (#328);
-    // straight after 0041 there is nothing to change.
-    const invariants = "[invariants] jobs, dead_letters: already outside RLS, nothing changed";
+    // Every real run then re-asserts which tables sit outside RLS (#328, #68);
+    // straight after the migrations that put them there, there is nothing to change.
+    const invariants =
+      "[invariants] jobs, dead_letters, capture_image_purges, erasure_journal: already outside RLS, nothing changed";
     expect(first.trim().split("\n").at(-1)).toBe(invariants);
 
     const second = runMigrate(probe);

@@ -1624,14 +1624,20 @@ export const timeEntryScreenshots = pgTable("time_entry_screenshots", {
   // null = live screenshot.  non-null = tombstoned (removed operationally).
   // The row is NEVER physically deleted via the public API; only via FK cascade
   // when the parent time entry / user / project is itself deleted.
-  // The GCS storage object is NOT deleted by the soft-delete endpoint — the
-  // storageKey is preserved as an audit trail; a separate purge job handles GCS.
+  // The image leaves storage 7 days later (#68): see `imagePurgedAt`.
   /** When the screenshot was soft-deleted; null means it is still live. */
   deletedAt: timestamp("deleted_at"),
   /** User ID of the admin who performed the deletion; SET NULL when user is deleted. */
   deletedBy: varchar("deleted_by").references(() => users.id, { onDelete: "set null" }),
   /** Optional free-text reason recorded at deletion time. */
   deleteReason: varchar("delete_reason", { length: 500 }),
+  /**
+   * When the image left storage (#68): the capture was deleted, or is older
+   * than the Workspace keeps images. The row stays, with both hashes, and
+   * `storageKey` becomes `purgedStorageKey(...)`: it names no object. An
+   * expired capture is not deleted: `deletedAt` stays null and reports count it.
+   */
+  imagePurgedAt: timestamp("image_purged_at"),
   workspaceId: workspaceIdColumn(),
 }, (table) => [
   index("idx_screenshots_time_entry").on(table.timeEntryId),
@@ -1642,6 +1648,8 @@ export const timeEntryScreenshots = pgTable("time_entry_screenshots", {
   index("idx_screenshots_user_captured").on(table.workspaceId, table.userId, table.capturedAt),
   // Partial index — only indexes tombstoned rows; zero cost for live rows
   index("idx_screenshots_deleted").on(table.deletedAt),
+  // "Does any capture name this object?", asked before an image is deleted (#68).
+  index("idx_screenshots_storage_key").on(table.storageKey),
   workspaceScopedFk("screenshots_time_entry_workspace_fk", [table.timeEntryId, table.workspaceId], timeEntries),
   workspaceScopedFk("screenshots_project_workspace_fk", [table.crmProjectId, table.workspaceId], crmProjects),
 ]);
@@ -1769,6 +1777,17 @@ export const agentActivityEvents = pgTable("agent_activity_events", {
 
 // ─── Org-wide settings (single-row, id = "default") ───
 
+/** The periods a Workspace can keep capture images for (#68). */
+export const CAPTURE_RETENTION_MONTHS = [3, 6, 12] as const;
+export type CaptureRetentionMonths = (typeof CAPTURE_RETENTION_MONTHS)[number];
+
+/** What a new Workspace starts on. Existing Workspaces stay on "never" until someone chooses. */
+export const NEW_WORKSPACE_RETENTION_MONTHS: CaptureRetentionMonths = 12;
+
+export function isCaptureRetention(value: unknown): value is CaptureRetentionMonths | null {
+  return value === null || (CAPTURE_RETENTION_MONTHS as readonly unknown[]).includes(value);
+}
+
 export interface ScreenshotPolicy {
   screenshotsEnabled: boolean;
   /** Minimum capture interval in minutes. Must be >= 3. */
@@ -1808,6 +1827,12 @@ export interface ScreenshotPolicy {
    * default; the Owner or an Administrator turns it on. Never on Starter.
    */
   simultaneousTimersEnabled: boolean;
+  /**
+   * How long capture images are kept, in months; null keeps them for ever
+   * (#68). The capture itself stays in Activity and in reports after its image
+   * is gone. Edited by the Owner and Administrators.
+   */
+  retentionMonths: CaptureRetentionMonths | null;
 }
 
 /** A Tracking Policy clock time: 24-hour "HH:mm". */
@@ -1828,6 +1853,9 @@ export const DEFAULT_SCREENSHOT_POLICY: ScreenshotPolicy = {
   screenshotProjectIds: null,
   lowActivityThresholdPercent: DEFAULT_LOW_ACTIVITY_THRESHOLD_PERCENT,
   simultaneousTimersEnabled: false,
+  // "Never", and it must stay so: this constant is spread under every stored
+  // policy, so a period here would start expiring every existing Workspace (#68).
+  retentionMonths: null,
 };
 
 /** The Workspace time zone before an Administrator picks one: the zone every nudge ran on before #341. */
@@ -1861,6 +1889,14 @@ export const orgSettings = pgTable("org_settings", {
    * without a row reads `DEFAULT_WORKSPACE_TIME_ZONE`.
    */
   timeZone: varchar("time_zone", { length: 64 }).notNull().default(DEFAULT_WORKSPACE_TIME_ZONE),
+  /**
+   * When the image retention period was last shortened (#68). For 7 days from
+   * then, `captureRetentionPreviousMonths` stays in force, so a mistake can be
+   * taken back before any image goes. Null when no shortening is waiting.
+   */
+  captureRetentionShortenedAt: timestamp("capture_retention_shortened_at"),
+  /** The period in force before that shortening; null is "never". Read only with the column above. */
+  captureRetentionPreviousMonths: integer("capture_retention_previous_months"),
   updatedAt: timestamp("updated_at").defaultNow(),
   workspaceId: workspaceIdColumn(),
 }, (table) => [
@@ -1923,6 +1959,12 @@ export const workspaces = pgTable("workspaces", {
    */
   screenshotPolicy: jsonb("screenshot_policy").$type<ScreenshotPolicy>(),
   allowedTimezones: jsonb("allowed_timezones").$type<string[]>(),
+  /**
+   * Legal Hold (ADR-0015, #68): set and lifted by `scripts/legal-hold.ts`, with
+   * no screen. While set, no capture image of this Workspace is purged and the
+   * Workspace cannot be deleted (a trigger refuses it, migration 0046).
+   */
+  legalHoldAt: timestamp("legal_hold_at"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -2518,6 +2560,66 @@ export const schedulerLeases = pgTable("scheduler_leases", {
 });
 
 export type SchedulerLeaseRow = typeof schedulerLeases.$inferSelect;
+
+/**
+ * Capture images waiting to leave storage (#68). A row here means no capture
+ * row names the object any more: its row was deleted (a trigger queues it,
+ * migration 0046), or the purge pass has just replaced the row's key. The key
+ * is kept here until the delete succeeds; a failure is retried.
+ *
+ * `workspace_id` has no foreign key on purpose: the queue outlives a deleted
+ * Workspace and is still drained after it. Outside row-level security, like
+ * `jobs`: it is read across Workspaces and holds identifiers only.
+ */
+export const captureImagePurges = pgTable(
+  "capture_image_purges",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    storageKey: varchar("storage_key", { length: 500 }).notNull(),
+    workspaceId: varchar("workspace_id").notNull(),
+    screenshotId: varchar("screenshot_id").notNull(),
+    /** `deleted`, `expired`, or `row-deleted` (the capture row went with its Time Entry, Project, User or Workspace). */
+    reason: varchar("reason", { length: 32 }).notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    unique("capture_image_purges_storage_key_unique").on(table.storageKey),
+    index("idx_capture_image_purges_created").on(table.createdAt),
+  ]
+);
+
+export type CaptureImagePurge = typeof captureImagePurges.$inferSelect;
+
+/**
+ * Erasure Journal (ADR-0015, #68): what was erased, when and why. Identifiers
+ * only, never erased content. Each entry is also copied to object storage,
+ * because a database restore rolls this table back too;
+ * `scripts/erasure-journal-replay.ts` reads the copies back after a restore.
+ * No foreign key and no row-level security, for the same reasons as the queue.
+ */
+export const erasureJournal = pgTable(
+  "erasure_journal",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    /**
+     * Null for an object whose key names no Workspace and that no row named.
+     * Not `workspace_id`: the journal belongs to no Workspace and outlives them.
+     */
+    workspaceId: varchar("resource_workspace_id"),
+    resourceType: varchar("resource_type", { length: 64 }).notNull(),
+    resourceId: varchar("resource_id"),
+    storageKey: varchar("storage_key", { length: 500 }).notNull(),
+    reason: varchar("reason", { length: 32 }).notNull(),
+    erasedAt: timestamp("erased_at").notNull(),
+    /** When the copy in object storage was written; null until then. */
+    copiedAt: timestamp("copied_at"),
+  },
+  (table) => [index("idx_erasure_journal_uncopied").on(table.copiedAt)]
+);
+
+export type ErasureJournalEntry = typeof erasureJournal.$inferSelect;
 
 /**
  * Stored-response replay for mutating `/api/v1` requests (#126, ADR-0011).

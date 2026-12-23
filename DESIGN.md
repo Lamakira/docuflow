@@ -24,6 +24,10 @@ the test that enforces it.
   Check: `tests/characterization/web-app-v2-empty-states.test.ts` fails on an empty or failed line written in a screen.
   <!-- 2026-11-25: "regarde encore un empty state mal géré"; "je ne veux vraiment plus revenir dessus. comment faire en sorte qu'un empty state soit partagé partout dans l'app de sorte à ne pas refaire ça ou corriger ça un par un" -->
 
+- **A capture's image is drawn by `client/src/v2/V2CaptureImage.tsx`, never by a hand-written `<img>`: it shows "Image no longer kept" for an image that left storage, without asking the server for it, and "Image unavailable" for one that cannot be read.**
+  Why: the Project record drew its own `<img>` and would have shown a broken image for every expired capture (#68).
+  Check: `tests/characterization/web-app-v2-design-rules.test.ts`.
+
 ## Spacing & layout
 
 - **A board (the Opportunities pipeline, or any future board) fills the page below its head, every column is the board's height, and a column with more cards than fit scrolls inside itself. The page itself never scrolls. Never size columns to their own content, and never stretch them to the longest one.**

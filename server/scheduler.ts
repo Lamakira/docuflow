@@ -143,7 +143,12 @@ export function createAccountErasureScheduler(
   );
 }
 
-async function tryAcquireLease(
+/**
+ * Takes the named lease for `holder`, or says another holder has it. Exported
+ * for the passes that run in the HTTP process (#68) and so cannot go through
+ * `createLeaseElectedTick`, which answers 0 outside the Worker.
+ */
+export async function tryAcquireLease(
   name: string,
   holder: string,
   ttlMs: number,

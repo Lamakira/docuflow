@@ -4,10 +4,11 @@
  * Entry the evidence is attached to. Evidence is not turned into scores.
  */
 
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import {
   agentActivityEvents,
   agentProcessedBatches,
+  auditEvents,
   companyDocuments,
   crmClients,
   crmProjects,
@@ -148,6 +149,8 @@ export type ListedScreenshot = Pick<
   | "mouseCount"
   /** v1's Identical filter reads it. */
   | "contentHash"
+  /** Set once the image has left storage (#68): there is nothing to request. */
+  | "imagePurgedAt"
 > & {
   /** Within SIMILAR_MAX_HAMMING_DISTANCE of the same Member's previous live capture. */
   similarToPrevious: boolean;
@@ -279,6 +282,8 @@ export async function getTimeEntryScreenshots(options: ScreenshotListOptions): P
         keyboardCount: timeEntryScreenshots.keyboardCount,
         mouseCount: timeEntryScreenshots.mouseCount,
         contentHash: timeEntryScreenshots.contentHash,
+        // Set once the image has left storage (#68): the tile stays, without its image.
+        imagePurgedAt: timeEntryScreenshots.imagePurgedAt,
         similarToPrevious: sql<boolean>`(${similar})`,
         entryDuration: sql<number>`coalesce(${timeEntries.duration}, 0)`,
         entryIdleTime: sql<number>`coalesce(${timeEntries.idleTime}, 0)`,
@@ -338,7 +343,15 @@ export async function updateTimeEntryScreenshot(
     .set({ storageKey: data.storageKey, ...(data.contentHash ? { contentHash: data.contentHash } : {}),
       ...(data.perceptualHash ? { perceptualHash: data.perceptualHash } : {}),
     })
-    .where(and(eq(timeEntryScreenshots.id, id), inWorkspace(timeEntryScreenshots)))
+    // Never a row whose image has left storage (#68): an upload retried while
+    // the purge runs must not make the row name an object again.
+    .where(
+      and(
+        eq(timeEntryScreenshots.id, id),
+        inWorkspace(timeEntryScreenshots),
+        isNull(timeEntryScreenshots.imagePurgedAt)
+      )
+    )
     .returning();
   return result;
 }
@@ -360,16 +373,53 @@ export async function softDeleteTimeEntryScreenshot(
     .where(and(eq(timeEntryScreenshots.id, id), inWorkspace(timeEntryScreenshots)));
   if (!existing || existing.deletedAt !== null) return undefined;
 
-  const [updated] = await db
-    .update(timeEntryScreenshots)
-    .set({
-      deletedAt: new Date(),
-      deletedBy,
-      deleteReason: reason ?? null,
-    })
-    .where(and(eq(timeEntryScreenshots.id, id), inWorkspace(timeEntryScreenshots)))
-    .returning();
-  return updated;
+  return db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(timeEntryScreenshots)
+      .set({
+        deletedAt: new Date(),
+        deletedBy,
+        deleteReason: reason ?? null,
+      })
+      .where(and(eq(timeEntryScreenshots.id, id), inWorkspace(timeEntryScreenshots), isNull(timeEntryScreenshots.deletedAt)))
+      .returning();
+    if (!updated) return undefined;
+    // The image leaves storage 7 days later (#68), so the deletion names its
+    // author. Identifiers only: the typed reason stays on the row.
+    await tx.insert(auditEvents).values(
+      stampWorkspace({
+        actorKind: "user" as const,
+        actorId: deletedBy,
+        action: "capture.deleted",
+        resourceType: "time_entry_screenshots",
+        resourceId: id,
+        payload: { timeEntryId: updated.timeEntryId, capturedByUserId: updated.userId },
+      }),
+    );
+    return updated;
+  });
+}
+
+/**
+ * Captures whose image is still in storage and was taken before `olderThan`,
+ * and on or after `keptFrom` when given (#68). Deleted captures are left out:
+ * their image goes whatever the retention period is.
+ */
+export async function countStoredImagesTakenBefore(olderThan: Date, keptFrom?: Date | null): Promise<number> {
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(timeEntryScreenshots)
+    .where(
+      and(
+        inWorkspace(timeEntryScreenshots),
+        isNull(timeEntryScreenshots.deletedAt),
+        isNull(timeEntryScreenshots.imagePurgedAt),
+        sql`${timeEntryScreenshots.storageKey} LIKE '/objects/%'`,
+        lt(timeEntryScreenshots.capturedAt, olderThan),
+        keptFrom ? gte(timeEntryScreenshots.capturedAt, keptFrom) : undefined,
+      ),
+    );
+  return row?.count ?? 0;
 }
 
 /** A Member's tombstoned captures since a date: the agent drops its local copies of them. */

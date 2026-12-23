@@ -56,6 +56,8 @@ export type ActivityEvidenceInput = {
   similarToPrevious?: boolean;
   entryDuration?: number | null;
   entryIdleTime?: number | null;
+  /** When the image left storage (#68); the capture itself stays. */
+  imagePurgedAt?: Date | string | null;
 };
 
 export type ActivityInput = {
@@ -112,6 +114,9 @@ export type ActivityEvidenceFilter = {
   /** Only captures Similar to the previous one, judged by the server over the whole period. */
   similar?: boolean;
 };
+
+/** Said wherever a capture's image has left storage (#68). */
+export { IMAGE_NO_LONGER_KEPT } from "@shared/captureRetention";
 
 function parseDate(value: Date | string | null | undefined): Date | null {
   if (!value) return null;
@@ -188,6 +193,7 @@ export function composeTrackingPolicy(policy: ScreenshotPolicy | null): Activity
       label: "Low activity",
       value: `Below ${policy.lowActivityThresholdPercent ?? DEFAULT_LOW_ACTIVITY_THRESHOLD_PERCENT} % keyboard and mouse`,
     },
+    { label: "Images", value: policy.retentionMonths == null ? "Kept for ever" : `Kept for ${policy.retentionMonths} months` },
   ];
 }
 
@@ -203,6 +209,8 @@ export type EvidenceProvenance = {
   task: string;
   source: string;
   imageSrc: string;
+  /** False once the image left storage: it must not be requested. */
+  imageKept: boolean;
 };
 
 function evidenceProvenance(shot: ActivityEvidenceInput, now: Date): EvidenceProvenance {
@@ -213,6 +221,7 @@ function evidenceProvenance(shot: ActivityEvidenceInput, now: Date): EvidencePro
     task: shot.taskName?.trim() || "-",
     source: captureSource(shot.source),
     imageSrc: `/api/time-tracking/screenshots/${shot.id}/image`,
+    imageKept: !shot.imagePurgedAt,
   };
 }
 
@@ -492,6 +501,12 @@ export function activityPaging(input: { page: number; pageSize: number; total: n
 /** What a batch download says when some captures failed; `null` when all of them came. */
 export function batchFailureCopy(failed: number, total: number): string | null {
   return failed > 0 ? `${failed} of ${total} captures could not be downloaded` : null;
+}
+
+/** What a batch download says about selected captures whose image is gone; `null` when none. */
+export function batchSkippedCopy(skipped: number): string | null {
+  if (skipped === 0) return null;
+  return skipped === 1 ? "1 capture has no image left to download" : `${skipped} captures have no image left to download`;
 }
 
 /** "107 captures", "1 capture": the whole set, not the page. */

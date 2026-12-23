@@ -8,8 +8,10 @@ import { and, eq } from "drizzle-orm";
 import {
   DEFAULT_SCREENSHOT_POLICY,
   orgSettings,
+  type CaptureRetentionMonths,
   type ScreenshotPolicy,
 } from "@shared/schema";
+import { retentionAfterChange, type RetentionSetting } from "@shared/captureRetention";
 import { db } from "../../db";
 import { inWorkspace, requireWorkspaceContext, stampWorkspace } from "../../workspaceContext";
 import { planStanding } from "../billing/entitlements";
@@ -135,22 +137,77 @@ export async function upsertScreenshotPolicy(
   policy: Partial<ScreenshotPolicy>,
   executor: Executor = db,
 ): Promise<void> {
+  await saveScreenshotPolicy(policy, executor);
+}
+
+/** What a save changed that someone must be told about. */
+export interface TrackingPolicySaveOutcome {
+  /** Set when the image retention period changed (#68). Null is "never". */
+  retention?: { from: CaptureRetentionMonths | null; to: CaptureRetentionMonths | null };
+}
+
+/**
+ * `upsertScreenshotPolicy`, saying what changed. A shorter retention period
+ * starts its 7 days here; the same or a longer one applies at once (#68).
+ */
+export async function saveScreenshotPolicy(
+  policy: Partial<ScreenshotPolicy>,
+  executor: Executor = db,
+  now: Date = new Date(),
+): Promise<TrackingPolicySaveOutcome> {
   requireWorkspaceContext();
   const [row] = await executor
-    .select({ screenshotPolicy: orgSettings.screenshotPolicy })
+    .select({
+      screenshotPolicy: orgSettings.screenshotPolicy,
+      shortenedAt: orgSettings.captureRetentionShortenedAt,
+      previousMonths: orgSettings.captureRetentionPreviousMonths,
+    })
     .from(orgSettings)
     .where(and(inWorkspace(orgSettings), eq(orgSettings.id, "default")))
     .for("update");
-  const merged: ScreenshotPolicy = { ...DEFAULT_SCREENSHOT_POLICY, ...(row?.screenshotPolicy ?? {}), ...policy };
+  const stored: ScreenshotPolicy = { ...DEFAULT_SCREENSHOT_POLICY, ...(row?.screenshotPolicy ?? {}) };
+  const merged: ScreenshotPolicy = { ...stored, ...policy };
+  // A key present but undefined is no choice: it must not read as a change of period.
+  if (merged.retentionMonths === undefined) merged.retentionMonths = stored.retentionMonths;
   const touchesInterval = policy.captureIntervalMinMin !== undefined || policy.captureIntervalMaxMin !== undefined;
   if (touchesInterval && merged.captureIntervalMinMin > merged.captureIntervalMaxMin) {
     throw new CaptureIntervalOrderError();
   }
+  const before: RetentionSetting = {
+    months: stored.retentionMonths,
+    shortenedAt: row?.shortenedAt ?? null,
+    previousMonths: row?.previousMonths ?? null,
+  };
+  const retentionChanged = merged.retentionMonths !== stored.retentionMonths;
+  const after = retentionChanged ? retentionAfterChange(before, merged.retentionMonths, now) : before;
+  const retention = {
+    captureRetentionShortenedAt: after.shortenedAt,
+    captureRetentionPreviousMonths: after.previousMonths,
+  };
   await executor
     .insert(orgSettings)
-    .values(stampWorkspace({ id: "default", screenshotPolicy: merged, updatedAt: new Date() }))
+    .values(stampWorkspace({ id: "default", screenshotPolicy: merged, updatedAt: new Date(), ...retention }))
     .onConflictDoUpdate({
       target: [orgSettings.workspaceId, orgSettings.id],
-      set: { screenshotPolicy: merged, updatedAt: new Date() },
+      set: { screenshotPolicy: merged, updatedAt: new Date(), ...retention },
     });
+  return retentionChanged ? { retention: { from: stored.retentionMonths, to: merged.retentionMonths } } : {};
+}
+
+/** The retention period as stored, with a shortening that may still be waiting (#68). */
+export async function getRetentionSetting(): Promise<RetentionSetting> {
+  requireWorkspaceContext();
+  const [row] = await db
+    .select({
+      screenshotPolicy: orgSettings.screenshotPolicy,
+      shortenedAt: orgSettings.captureRetentionShortenedAt,
+      previousMonths: orgSettings.captureRetentionPreviousMonths,
+    })
+    .from(orgSettings)
+    .where(and(inWorkspace(orgSettings), eq(orgSettings.id, "default")));
+  return {
+    months: row?.screenshotPolicy?.retentionMonths ?? DEFAULT_SCREENSHOT_POLICY.retentionMonths,
+    shortenedAt: row?.shortenedAt ?? null,
+    previousMonths: row?.previousMonths ?? null,
+  };
 }

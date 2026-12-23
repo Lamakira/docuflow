@@ -77,6 +77,11 @@ import {
   workspaceTimeZoneChoices,
   administrationWriteRefusal,
   trackingPolicyHints,
+  captureRetentionConfirm,
+  captureRetentionFromValue,
+  captureRetentionPendingNote,
+  captureRetentionValue,
+  shortensCaptureRetention,
   type BillingInput,
   type PolicyEdits,
   type TrackingPolicyInput,
@@ -1650,5 +1655,76 @@ describe("Checkout asks for the seats and shows the price (F103)", () => {
     expect(billingSource).toContain('{pending ? "Opening Checkout…" : "Continue to Checkout"}');
     // No price shown is better than a wrong one: the line waits for Stripe's.
     expect(billingSource).toContain("{chosenPrice && seatIssue === null ? (");
+  });
+});
+
+describe("Capture image retention (#68)", () => {
+  const utc = { locale: "en-GB", timeZone: "UTC" };
+  const saved = policyDraft({ retentionMonths: 12 });
+
+  it("round-trips every period through the select's value", () => {
+    for (const months of [3, 6, 12, null] as const) {
+      expect(captureRetentionFromValue(captureRetentionValue(months))).toBe(months);
+    }
+  });
+
+  it("sends a new period, never included, and drops an edit equal to the saved one", () => {
+    for (const retentionMonths of [3, null] as const) {
+      expect(composeTrackingPolicyEditor(editorInput({ saved, edits: { retentionMonths } }))).toMatchObject({
+        patch: { retentionMonths },
+        canSave: true,
+      });
+    }
+    expect(pruneEdits(saved, { retentionMonths: 12 })).toEqual({});
+    expect(pruneEdits(saved, { retentionMonths: null })).toEqual({ retentionMonths: null });
+  });
+
+  it("asks first only when the period in force gets shorter", () => {
+    const inForce = (inForceMonths: number | null) => ({ appliesAt: null, inForceMonths });
+    expect(shortensCaptureRetention({ retentionMonths: 3 }, inForce(12))).toBe(true);
+    expect(shortensCaptureRetention({ retentionMonths: 12 }, inForce(null))).toBe(true);
+    expect(shortensCaptureRetention({ retentionMonths: null }, inForce(12))).toBe(false);
+    expect(shortensCaptureRetention({ retentionMonths: 12 }, inForce(6))).toBe(false);
+    expect(shortensCaptureRetention({ screenshotsEnabled: false }, inForce(12))).toBe(false);
+  });
+
+  it("says when a shortened period applies, and what holds until then", () => {
+    const appliesAt = "2026-12-30T10:00:00.000Z";
+    expect(captureRetentionPendingNote(3, { appliesAt, inForceMonths: 12 }, utc)).toBe(
+      "Images older than 3 months leave storage from 30 December 2026. Until then, images are kept for 12 months.",
+    );
+    expect(captureRetentionPendingNote(6, { appliesAt, inForceMonths: null }, utc)).toBe(
+      "Images older than 6 months leave storage from 30 December 2026. Until then, every image is kept.",
+    );
+    expect(captureRetentionPendingNote(3, { appliesAt: null, inForceMonths: 3 }, utc)).toBeNull();
+  });
+
+  it("states the count and the date before a shorter period is saved", () => {
+    const ask = (images: number) =>
+      captureRetentionConfirm(3, { months: 3, images, firstPurgeAt: "2026-12-30T10:00:00.000Z" }, utc);
+    expect(captureRetentionConfirm(3, null, utc)).toEqual({
+      title: "Keep images for 3 months?",
+      consequence: "Counting the images this affects…",
+      confirmLabel: "Shorten to 3 months",
+      keepLabel: "Keep current period",
+    });
+    expect(ask(0).consequence).toBe(
+      "No image is older than 3 months yet. From 30 December 2026, each image leaves storage once it is, and cannot be restored. Its capture stays in Activity and in reports.",
+    );
+    expect(ask(1).consequence).toBe(
+      "1 image is older than 3 months. It leaves storage from 30 December 2026 and cannot be restored. Its capture stays in Activity and in reports. Choosing a longer period before that date keeps it.",
+    );
+    expect(ask(1234).consequence).toBe(
+      "1,234 images are older than 3 months. They leave storage from 30 December 2026 and cannot be restored. Their captures stay in Activity and in reports. Choosing a longer period before that date keeps them.",
+    );
+    // The period was lengthened by someone else meanwhile: no date, and nothing to remove.
+    expect(captureRetentionConfirm(3, { months: 3, images: 0, firstPurgeAt: null }, utc).consequence).toBe(
+      "The period in force is already this short. No image leaves storage because of this change.",
+    );
+  });
+
+  it("asks through the shared confirmation", () => {
+    expect(policySource).toContain("<DestructiveConfirm");
+    expect(policySource).toContain("captureRetentionConfirm(");
   });
 });

@@ -37,6 +37,7 @@ export const ACTIVITY_TABLES = [
   "time_entry_screenshot_timers",
   "agent_activity_events",
   "agent_processed_batches",
+  "capture_image_purges",
 ] as const;
 
 export const activityModule = {

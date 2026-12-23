@@ -704,6 +704,14 @@ export function simultaneousTimersLaunchSetting(): string | undefined {
 }
 
 /**
+ * The switch of the capture image purge (#68), an ISO date. Unset: nothing is
+ * ever removed from storage. Read per call, like the launch date above.
+ */
+export function captureImagePurgeFromSetting(): string | undefined {
+  return read("CAPTURE_IMAGE_PURGE_FROM");
+}
+
+/**
  * What web sign-in needs, and the one place that decides it (#110, #111): the
  * browser cannot mint a session without the publishable key, and the server
  * cannot verify one without the secret. Clerk is the only web path.

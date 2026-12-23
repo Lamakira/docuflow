@@ -9,12 +9,15 @@
  */
 
 import {
+  CAPTURE_RETENTION_MONTHS,
   DEFAULT_SCREENSHOT_POLICY,
   isTrackingPolicyClockTime,
   PUBLIC_API_CAPABILITIES,
   VIEW_DAILY_UPDATES_CAPABILITY_ID,
+  type CaptureRetentionMonths,
   type ScreenshotPolicy,
 } from "@shared/schema";
+import { IMAGE_NO_LONGER_KEPT, isShorterRetention } from "@shared/captureRetention";
 import { isLowActivityThreshold } from "@shared/activityEvidence";
 import { chromeRefusal } from "./chrome";
 import { workspaceRoleInCopy, type WorkspaceCondition, type WorkspaceMemberRow } from "./workspace";
@@ -905,6 +908,95 @@ export function simultaneousTimersOption(
         }).format(date)}`
       : "Available once every desktop app can be updated";
   return { ...base, visible: true, disabled: true, note };
+}
+
+export type CaptureRetentionState = { appliesAt: string | null; inForceMonths: number | null };
+/** `firstPurgeAt` is null when the period asked about is not shorter than the one in force. */
+export type CaptureRetentionImpact = { months: number; images: number; firstPurgeAt: string | null };
+
+export const CAPTURE_RETENTION_NEVER = "never";
+/** Options of the "Keep images for" select, in the order shown. */
+export const CAPTURE_RETENTION_OPTIONS = [
+  ...CAPTURE_RETENTION_MONTHS.map((months) => ({ value: String(months), label: `${months} months` })),
+  { value: CAPTURE_RETENTION_NEVER, label: "For ever" },
+];
+
+export function captureRetentionValue(months: number | null): string {
+  return months === null ? CAPTURE_RETENTION_NEVER : String(months);
+}
+
+export function captureRetentionFromValue(value: string): CaptureRetentionMonths | null {
+  return value === CAPTURE_RETENTION_NEVER ? null : (Number(value) as CaptureRetentionMonths);
+}
+
+export const CAPTURE_RETENTION_HINT = `An image leaves storage once it is older than this. Its capture stays in Activity and in reports, marked “${IMAGE_NO_LONGER_KEPT}”.`;
+
+function captureRetentionDate(date: Date, options: { locale?: string; timeZone?: string }): string {
+  return new Intl.DateTimeFormat(options.locale ?? "en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: options.timeZone,
+  }).format(date);
+}
+
+/** Said under the select while a shortened period waits its 7 days; null otherwise. */
+export function captureRetentionPendingNote(
+  savedMonths: number | null,
+  state: CaptureRetentionState | null | undefined,
+  options: { locale?: string; timeZone?: string } = {},
+): string | null {
+  if (!state?.appliesAt || savedMonths === null) return null;
+  const appliesAt = new Date(state.appliesAt);
+  if (Number.isNaN(appliesAt.getTime())) return null;
+  const meanwhile = state.inForceMonths === null ? "every image is kept" : `images are kept for ${state.inForceMonths} months`;
+  return `Images older than ${savedMonths} months leave storage from ${captureRetentionDate(appliesAt, options)}. Until then, ${meanwhile}.`;
+}
+
+/** Whether saving `patch` shortens the period images are kept under right now. */
+export function shortensCaptureRetention(
+  patch: Partial<ScreenshotPolicy>,
+  state: CaptureRetentionState | null | undefined,
+): boolean {
+  return "retentionMonths" in patch && isShorterRetention(patch.retentionMonths ?? null, state?.inForceMonths ?? null);
+}
+
+export type CaptureRetentionConfirm = { title: string; consequence: string; confirmLabel: string; keepLabel: string };
+
+/** The question asked before a shorter period is saved. `impact` is null until the count is read. */
+export function captureRetentionConfirm(
+  months: number,
+  impact: CaptureRetentionImpact | null,
+  options: { locale?: string; timeZone?: string } = {},
+): CaptureRetentionConfirm {
+  const question = {
+    title: `Keep images for ${months} months?`,
+    confirmLabel: `Shorten to ${months} months`,
+    keepLabel: "Keep current period",
+  };
+  if (!impact) return { ...question, consequence: "Counting the images this affects…" };
+  // Someone else lengthened the period meanwhile: saving this one removes nothing.
+  if (!impact.firstPurgeAt) {
+    return { ...question, consequence: "The period in force is already this short. No image leaves storage because of this change." };
+  }
+  const date = captureRetentionDate(new Date(impact.firstPurgeAt), options);
+  if (impact.images === 0) {
+    return {
+      ...question,
+      consequence: `No image is older than ${months} months yet. From ${date}, each image leaves storage once it is, and cannot be restored. Its capture stays in Activity and in reports.`,
+    };
+  }
+  if (impact.images === 1) {
+    return {
+      ...question,
+      consequence: `1 image is older than ${months} months. It leaves storage from ${date} and cannot be restored. Its capture stays in Activity and in reports. Choosing a longer period before that date keeps it.`,
+    };
+  }
+  const count = new Intl.NumberFormat(options.locale ?? "en-GB").format(impact.images);
+  return {
+    ...question,
+    consequence: `${count} images are older than ${months} months. They leave storage from ${date} and cannot be restored. Their captures stay in Activity and in reports. Choosing a longer period before that date keeps them.`,
+  };
 }
 
 export type TrackingPolicyInput = {

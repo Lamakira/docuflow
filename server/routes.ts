@@ -66,9 +66,19 @@ import {
   assertSimultaneousTimersAvailable,
   CaptureIntervalOrderError,
   deliveredTrackingPolicy,
+  getRetentionSetting,
   simultaneousTimersAllowed,
   SimultaneousTimersNotLaunchedError,
 } from "./modules/activity/policy";
+import {
+  IMAGE_NO_LONGER_KEPT,
+  afterPurgeMargin,
+  enforcedRetentionMonths,
+  isPurgedStorageKey,
+  isShorterRetention,
+  retentionChangeAppliesAt,
+  retentionCutoff,
+} from "@shared/captureRetention";
 import { simultaneousTimersLaunchAt, simultaneousTimersLaunched } from "./simultaneousTimersLaunch";
 import { outdatedAgentDevicesForUser } from "./modules/identity/outdatedAgents";
 import {
@@ -80,7 +90,7 @@ import {
 } from "./modules/billing";
 import { registerPublicApiV1 } from "./publicApi/http";
 import { getWorkspaceTimeZone } from "./modules/time";
-import { MAX_SIMULTANEOUS_TIMERS } from "@shared/schema";
+import { MAX_SIMULTANEOUS_TIMERS, isCaptureRetention, type CaptureRetentionMonths } from "@shared/schema";
 import { readStartMode, sendStartRefusal, startModePayload } from "./timerStartHttp";
 import { namedActiveTimers } from "./activeTimers";
 import { FieldListChangedError, saveOrgSettings } from "./modules/postgresStorage";
@@ -156,7 +166,9 @@ import {
   createDocumentWithDerivedJobs,
   updateDocumentWithDerivedJobs,
 } from "./documentJobs";
-import { claimWebCaptureUpload, isStoredObjectNamed } from "./modules/activity/evidence";
+import { claimWebCaptureUpload, countStoredImagesTakenBefore, isStoredObjectNamed } from "./modules/activity/evidence";
+import { CAPTURE_IMAGE_PURGE_INTERVAL_MS, runScheduledCaptureImagePurge } from "./modules/activity/imagePurge";
+import { randomUUID } from "crypto";
 import {
   createActivityJobsPort,
   ingestActivityScreenshot,
@@ -3345,22 +3357,56 @@ Instructions:
   // Org settings — screenshot policy, timezone allow-list, Workspace time zone
   app.get("/api/admin/org-settings", isAuthenticated, requireAdministration, async (_req, res) => {
     try {
-      const [screenshotPolicy, allowedTimezones, helpCenterScreenshots, timeZone] = await Promise.all([
+      const [screenshotPolicy, allowedTimezones, helpCenterScreenshots, timeZone, retention] = await Promise.all([
         storage.getScreenshotPolicy(),
         storage.getAllowedTimezones(),
         storage.getHelpCenterScreenshots(),
         getWorkspaceTimeZone(),
+        getRetentionSetting(),
       ]);
+      // A shortened retention period waits 7 days (#68): until then the previous one is in force.
+      const now = new Date();
+      const captureRetention = {
+        appliesAt: retentionChangeAppliesAt(retention, now)?.toISOString() ?? null,
+        inForceMonths: enforcedRetentionMonths(retention, now),
+      };
       // Whether the Simultaneous Timers option can be turned on here, and from when (ADR-0031).
       const simultaneousTimers = {
         launched: simultaneousTimersLaunched(),
         launchAt: simultaneousTimersLaunchAt()?.toISOString() ?? null,
         includedInPlan: await featureIncluded("projectManagement"),
       };
-      res.json({ screenshotPolicy, allowedTimezones, helpCenterScreenshots, timeZone, simultaneousTimers });
+      res.json({ screenshotPolicy, allowedTimezones, helpCenterScreenshots, timeZone, simultaneousTimers, captureRetention });
     } catch (error) {
       console.error("Error fetching org settings:", error);
       res.status(500).json({ message: "Failed to fetch org settings" });
+    }
+  });
+
+  /**
+   * What choosing a retention period would remove (#68): the captures whose
+   * image is in storage today and would be older than the period. Read before
+   * a shorter period is confirmed; nothing is changed here.
+   */
+  app.get("/api/admin/capture-retention/impact", isAuthenticated, requireAdministration, async (req, res) => {
+    const months = Number(req.query.months);
+    if (!isCaptureRetention(months)) {
+      return res.status(400).json({ message: "Images are kept for 3, 6 or 12 months, or for ever" });
+    }
+    try {
+      const now = new Date();
+      const inForce = enforcedRetentionMonths(await getRetentionSetting(), now);
+      const shorter = isShorterRetention(months, inForce);
+      const images = shorter
+        ? await countStoredImagesTakenBefore(
+            retentionCutoff(months, now),
+            inForce === null ? null : retentionCutoff(inForce, now),
+          )
+        : 0;
+      res.json({ months, images, firstPurgeAt: shorter ? afterPurgeMargin(now).toISOString() : null });
+    } catch (error) {
+      console.error("Error reading capture retention impact:", error);
+      res.status(500).json({ message: "Failed to read what this period would remove" });
     }
   });
 
@@ -3401,6 +3447,9 @@ Instructions:
           (ids) => ids === null || (Array.isArray(ids) && ids.every((id) => typeof id === "string" && id)),
           "Screenshot Projects must be a list of Project ids",
         )
+        .optional(),
+      retentionMonths: z
+        .custom<CaptureRetentionMonths | null>(isCaptureRetention, "Images are kept for 3, 6 or 12 months, or for ever")
         .optional(),
     },
     { invalid_type_error: "The Tracking Policy must be a set of settings" },
@@ -3466,7 +3515,10 @@ Instructions:
           throw error;
         }
       }
-      await saveOrgSettings({ timeZone, screenshotPolicy: policyChange, allowedTimezones, helpCenterScreenshots });
+      await saveOrgSettings(
+        { timeZone, screenshotPolicy: policyChange, allowedTimezones, helpCenterScreenshots },
+        { userId: getUserId(req)! },
+      );
       res.json({ ok: true });
     } catch (error) {
       if (error instanceof CaptureIntervalOrderError) return res.status(400).json({ message: error.message });
@@ -4977,6 +5029,24 @@ Instructions:
     backgroundJobs.length = 0;
   };
 
+  // ─── Capture image purge (#68) ───
+  // Hourly, in this process whatever the flag below says: there is no Worker
+  // Job for it. A lease keeps it to one pass an hour across instances, and a
+  // first run shortly after boot lets a server that slept catch up. Nothing
+  // runs, and no lease is written, until CAPTURE_IMAGE_PURGE_FROM is set.
+  const capturePurgeHolder = `http-${randomUUID()}`;
+  const purgeCaptureImages = async () => {
+    try {
+      await runScheduledCaptureImagePurge(capturePurgeHolder);
+    } catch (error) {
+      logError("capture-image-purge.pass-failed", error);
+    }
+  };
+  startBackgroundJob(purgeCaptureImages, CAPTURE_IMAGE_PURGE_INTERVAL_MS);
+  const firstCapturePurge = setTimeout(purgeCaptureImages, 60_000);
+  firstCapturePurge.unref();
+  backgroundJobs.push(firstCapturePurge);
+
   // Flag default on (#83, #84): HTTP still delivers due reminders, flags stale
   // timers, and sends the Daily Update nudge until the Worker is proven.
   // #87 turns the flag off.
@@ -5313,6 +5383,14 @@ Instructions:
       // Tombstoned screenshots — evidence has been removed by an admin
       if (screenshot.deletedAt !== null) {
         return res.status(410).json({ message: "Screenshot has been removed", deletedAt: screenshot.deletedAt });
+      }
+      // Older than the Workspace keeps images (#68): the capture stays, its image is gone.
+      if (screenshot.imagePurgedAt !== null || isPurgedStorageKey(screenshot.storageKey)) {
+        return res.status(410).json({
+          code: "image_no_longer_kept",
+          message: IMAGE_NO_LONGER_KEPT,
+          imagePurgedAt: screenshot.imagePurgedAt,
+        });
       }
 
       const objectStorageService = new ObjectStorageService();

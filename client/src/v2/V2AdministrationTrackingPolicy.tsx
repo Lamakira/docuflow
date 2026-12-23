@@ -3,11 +3,20 @@ import type { ScreenshotPolicy } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import {
+  CAPTURE_RETENTION_HINT,
+  CAPTURE_RETENTION_OPTIONS,
   TRACKING_POLICY_SAVED,
+  captureRetentionConfirm,
+  captureRetentionFromValue,
+  captureRetentionPendingNote,
+  captureRetentionValue,
   composeTrackingPolicyEditor,
   normalizeScreenshotPolicy,
   pruneEdits,
+  shortensCaptureRetention,
   simultaneousTimersOption,
+  type CaptureRetentionImpact,
+  type CaptureRetentionState,
   type SimultaneousTimersSetting,
   workspaceSettingsPath,
   type PolicyEdits,
@@ -19,6 +28,7 @@ import { useEntitlements } from "./plan";
 import { V2FilterSelect, V2_SELECT_NONE } from "./V2Select";
 import { SkeletonSection } from "./V2Skeleton";
 import { V2LoadFailed } from "./V2EmptyState";
+import { DestructiveConfirm } from "./V2DestructiveConfirm";
 import {
   AdministrationRefused,
   CheckRow,
@@ -31,6 +41,7 @@ import {
 type WorkspaceSettingsResponse = {
   screenshotPolicy: ScreenshotPolicy | null;
   simultaneousTimers?: SimultaneousTimersSetting;
+  captureRetention?: CaptureRetentionState;
 };
 
 /**
@@ -84,6 +95,21 @@ export function V2AdministrationTrackingPolicy({
     onError: (error: Error) => writes.refuse(error.message),
   });
 
+  // Shortening the retention period removes images, so it asks first, with the count.
+  const shortening =
+    policy.kind === "ready" && policy.editable && policy.canSave && shortensCaptureRetention(policy.patch, settings.data?.captureRetention);
+  const shorterMonths = policy.kind === "ready" ? (policy.patch.retentionMonths ?? 0) : 0;
+  const impact = useQuery<CaptureRetentionImpact>({
+    queryKey: ["/api/admin/capture-retention/impact", shorterMonths],
+    enabled: shortening,
+    staleTime: 0,
+    queryFn: async () => {
+      const res = await fetch(`/api/admin/capture-retention/impact?months=${shorterMonths}`, { credentials: "include" });
+      if (!res.ok) throw new Error("The images this affects could not be counted.");
+      return res.json();
+    },
+  });
+
   if (settings.state === "loading") return <SkeletonSection title="Tracking Policy" className="df-policy-form" lines={6} />;
 
   if (settings.state !== "ready" || policy.kind !== "ready" || !saved) {
@@ -104,6 +130,7 @@ export function V2AdministrationTrackingPolicy({
   const form = policy.form;
   const simultaneous = simultaneousTimersOption(settings.data?.simultaneousTimers);
   const editable = policy.editable;
+  const pendingNote = captureRetentionPendingNote(saved.retentionMonths ?? null, settings.data?.captureRetention);
 
   function edit(patch: PolicyEdits) {
     onEdits(pruneEdits(saved!, { ...edits, ...patch }));
@@ -205,6 +232,23 @@ export function V2AdministrationTrackingPolicy({
             </div>
           </div>
         ) : null}
+        <div className="df-policy-group" data-testid="v2-administration-capture-retention">
+          <p className="df-policy-hint">{CAPTURE_RETENTION_HINT}</p>
+          {/* The grid gives the select the width of the form's other fields. */}
+          <div className="df-policy-grid">
+            <V2FilterSelect
+              label="Keep images for"
+              ariaLabel="Keep capture images for"
+              value={captureRetentionValue(form.retentionMonths ?? null)}
+              disabled={!editable}
+              onChange={(next) => edit({ retentionMonths: captureRetentionFromValue(next) })}
+              options={CAPTURE_RETENTION_OPTIONS}
+              testId="v2-administration-capture-retention-select"
+              describedBy={pendingNote ? "df-policy-retention-pending" : undefined}
+            />
+          </div>
+          {pendingNote ? <p className="df-policy-hint" id="df-policy-retention-pending">{pendingNote}</p> : null}
+        </div>
         <div className="df-policy-group">
           <p className="df-policy-hint">{policy.hints.lowActivity}</p>
           <div className="df-policy-grid">
@@ -247,25 +291,48 @@ export function V2AdministrationTrackingPolicy({
         ) : null}
       </div>
       <div className="df-form-actions">
-        {policy.issue ? (
+        {shortening && impact.isError ? (
+          <>
+            <p className="df-form-note df-refusal-inline" role="alert">
+              The images this affects could not be counted. Try again.
+            </p>
+            <Button variant="outline" type="button" className="df-btn" onClick={() => impact.refetch()}>
+              Try again
+            </Button>
+          </>
+        ) : policy.issue ? (
           <p className="df-form-note df-refusal-inline" role="alert">
             {policy.issue}
           </p>
         ) : (
           <p className="df-form-note">{policy.dirty ? "Unsaved changes." : "No change to save."}</p>
         )}
-        <Button
-          variant="default"
-          type="button"
-          disabled={!policy.canSave || save.isPending}
-          onClick={() => {
-            if (!writes.guard()) return;
-            save.mutate(policy.patch);
-          }}
-          className="df-btn"
-        >
-          {save.isPending ? "Saving…" : "Save Tracking Policy"}
-        </Button>
+        {shortening ? (
+          <DestructiveConfirm
+            label="Save Tracking Policy"
+            {...captureRetentionConfirm(shorterMonths, impact.data ?? null)}
+            pending={save.isPending}
+            disabled={!impact.data || impact.isError}
+            testId="v2-administration-tracking-policy-save-shorter"
+            onConfirm={() => {
+              if (!writes.guard()) return;
+              save.mutate(policy.patch);
+            }}
+          />
+        ) : (
+          <Button
+            variant="default"
+            type="button"
+            disabled={!policy.canSave || save.isPending}
+            onClick={() => {
+              if (!writes.guard()) return;
+              save.mutate(policy.patch);
+            }}
+            className="df-btn"
+          >
+            {save.isPending ? "Saving…" : "Save Tracking Policy"}
+          </Button>
+        )}
       </div>
     </section>
   );
