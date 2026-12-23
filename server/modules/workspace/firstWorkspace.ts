@@ -14,7 +14,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNull, ne } from "drizzle-orm";
 import {
-  DEFAULT_SCREENSHOT_POLICY,
   NEW_WORKSPACE_RETENTION_MONTHS,
   auditEvents,
   capabilities,
@@ -24,6 +23,7 @@ import {
   workspaceRoleCapabilities,
   workspaceRoles,
   workspaces,
+  type ScreenshotPolicy,
 } from "@shared/schema";
 import { WORKSPACE_NAME_MAX, workspaceNameError } from "@shared/workspaceName";
 import { parsePlanIntent } from "@shared/planIntent";
@@ -155,7 +155,9 @@ export async function createWorkspace(
       await tx.insert(orgSettings).values({
         id: "default",
         workspaceId,
-        screenshotPolicy: { ...DEFAULT_SCREENSHOT_POLICY, retentionMonths: NEW_WORKSPACE_RETENTION_MONTHS },
+        // Only the choice: every reader lays the stored policy over the defaults,
+        // so the other rules keep following them until someone saves the policy.
+        screenshotPolicy: { retentionMonths: NEW_WORKSPACE_RETENTION_MONTHS } as ScreenshotPolicy,
         ...(timeZone ? { timeZone } : {}),
       });
 

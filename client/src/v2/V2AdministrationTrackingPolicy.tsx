@@ -248,6 +248,15 @@ export function V2AdministrationTrackingPolicy({
             />
           </div>
           {pendingNote ? <p className="df-policy-hint" id="df-policy-retention-pending">{pendingNote}</p> : null}
+          {/* Without the count there is no question to ask, so a shorter period cannot be saved yet. */}
+          {shortening && impact.isError ? (
+            <V2LoadFailed
+              title="The images this affects could not be counted"
+              copy="A shorter period is saved only once they are. Try again."
+              onRetry={() => void impact.refetch()}
+              testId="v2-administration-capture-retention-count-failed"
+            />
+          ) : null}
         </div>
         <div className="df-policy-group">
           <p className="df-policy-hint">{policy.hints.lowActivity}</p>
@@ -291,16 +300,7 @@ export function V2AdministrationTrackingPolicy({
         ) : null}
       </div>
       <div className="df-form-actions">
-        {shortening && impact.isError ? (
-          <>
-            <p className="df-form-note df-refusal-inline" role="alert">
-              The images this affects could not be counted. Try again.
-            </p>
-            <Button variant="outline" type="button" className="df-btn" onClick={() => impact.refetch()}>
-              Try again
-            </Button>
-          </>
-        ) : policy.issue ? (
+        {policy.issue ? (
           <p className="df-form-note df-refusal-inline" role="alert">
             {policy.issue}
           </p>
