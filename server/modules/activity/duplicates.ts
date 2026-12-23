@@ -88,6 +88,8 @@ export async function restoreDuplicateCaptures(): Promise<number> {
         inWorkspace(timeEntryScreenshots),
         eq(timeEntryScreenshots.deleteReason, DUPLICATE_CAPTURE_REASON),
         isNull(timeEntryScreenshots.deletedBy),
+        // A copy whose image has left storage stays hidden: there is nothing to show (#68).
+        isNull(timeEntryScreenshots.imagePurgedAt),
         sql`NOT EXISTS (
           SELECT 1 FROM time_entry_screenshots removed
           WHERE removed.workspace_id = ${timeEntryScreenshots.workspaceId}

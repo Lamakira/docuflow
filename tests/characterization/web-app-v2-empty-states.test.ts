@@ -161,8 +161,9 @@ describe("only V2EmptyState.tsx draws an empty or failed region", () => {
 
   it("writes no failed load in a plain element, nor in the plain empty state", () => {
     for (const file of screens) {
-      expect(v2(file).match(new RegExp(`<${HOST}\\b[^>]*>\\s*[^<{]*could not be loaded`, "g")), file).toBeNull();
-      expect(v2(file).match(/<V2EmptyState[^/]*?could not be loaded/g), file).toBeNull();
+      // A count or a read that failed is a failed load too (#68: the images a shorter period affects).
+      expect(v2(file).match(new RegExp(`<${HOST}\\b[^>]*>\\s*[^<{]*could not be (?:loaded|counted|read)`, "g")), file).toBeNull();
+      expect(v2(file).match(/<V2EmptyState[^/]*?could not be (?:loaded|counted|read)/g), file).toBeNull();
     }
   });
 });

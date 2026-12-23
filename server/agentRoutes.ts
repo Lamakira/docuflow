@@ -515,8 +515,9 @@ export function registerAgentRoutes(app: Express): void {
 
       // The Tracking Policy for the running Project, narrowed by the Plan. The
       // low-activity threshold is how the gallery reads captures, not a capture
-      // rule, so the Device does not receive it (#341).
-      const { lowActivityThresholdPercent: _readByGallery, ...screenshotPolicy } =
+      // rule, so the Device does not receive it (#341). Neither is how long
+      // the server keeps images (#68).
+      const { lowActivityThresholdPercent: _readByGallery, retentionMonths: _keptByServer, ...screenshotPolicy } =
         await deliveredTrackingPolicy(timerSync ? timerSync.crmProjectId : null);
 
       logInfo("agent.heartbeat", {
@@ -753,6 +754,12 @@ export function registerAgentRoutes(app: Express): void {
         }
         if (screenshot.userId !== req.agentUserId) {
           return res.status(403).json({ message: "Forbidden" });
+        }
+        // The image was stored once and has since left storage (#68). A retry
+        // must not bring it back: answered as done, and nothing is written.
+        if (screenshot.imagePurgedAt !== null) {
+          logInfo("agent.screenshots.upload.image_no_longer_kept", { screenshotId: id });
+          return res.json({ ok: true });
         }
 
         // Compress: resize to max 1920px wide + WebP 75% (falls back to the raw bytes if sharp unavailable)

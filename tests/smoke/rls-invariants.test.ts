@@ -43,8 +43,8 @@ describe("RLS invariants (#328)", () => {
     await endOwnerPool();
   });
 
-  it("covers jobs and dead_letters, which are currently outside RLS", async () => {
-    expect([...RLS_EXEMPT_TABLES]).toEqual(["jobs", "dead_letters"]);
+  it("covers the queues and the Erasure Journal, which are currently outside RLS", async () => {
+    expect([...RLS_EXEMPT_TABLES]).toEqual(["jobs", "dead_letters", "capture_image_purges", "erasure_journal"]);
     for (const table of RLS_EXEMPT_TABLES) expect((await state(table)).rls).toBe(false);
   });
 

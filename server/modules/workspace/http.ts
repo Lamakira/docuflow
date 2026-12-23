@@ -19,6 +19,7 @@ import {
 import {
   InvalidWorkspaceNameError,
   WorkspaceConfirmationError,
+  WorkspaceUnderLegalHoldError,
   WorkspaceHasMembersError,
   WorkspaceNotOwnedError,
   WorkspaceSuccessorError,
@@ -370,6 +371,7 @@ const LIFECYCLE_REFUSALS = [
   WorkspaceSuccessorError,
   WorkspaceHasMembersError,
   WorkspaceConfirmationError,
+  WorkspaceUnderLegalHoldError,
   OwnedWorkspaceRemainsError,
   AccountDeletionPendingError,
   AccountDeletionScheduledError,

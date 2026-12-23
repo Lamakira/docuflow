@@ -34,6 +34,7 @@ export const INFRASTRUCTURE_TABLES = [
   "public_api_idempotency_keys",
   "audit_events",
   "outbox_events",
+  "erasure_journal",
 ] as const;
 
 export const DOMAIN_MODULES = [

@@ -419,6 +419,8 @@ describe("the list (F76, F78)", () => {
         keyboardCount: null,
         mouseCount: null,
         contentHash: expect.any(String),
+        // Set once the image has left storage (#68); the capture stays.
+        imagePurgedAt: null,
         similarToPrevious: false,
         entryDuration: 3000,
         entryIdleTime: 600,

@@ -36,6 +36,7 @@
 
 import type { Client } from "pg";
 import pg from "pg";
+import { isPurgedStorageKey } from "../shared/captureRetention";
 import { maskDatabaseUrl, requireMigrateDatabaseUrl } from "../shared/databaseUrl";
 import { flagValue } from "./lib/args";
 import { isEntryPoint } from "./lib/entrypoint";
@@ -130,10 +131,14 @@ function prefixOfRoot(root: string): string {
  * The name the bucket holds an object under, from whatever form the database
  * stores. `normalizeObjectEntityPath` reduces an upload to `/objects/{entityId}`
  * beneath `PRIVATE_OBJECT_DIR`, so that prefix has to go back on before a key
- * can be compared against a listing. A screenshot's `storage_key` is already an
- * object name and passes through.
+ * can be compared against a listing. A screenshot's `storage_key` has the same
+ * `/objects/…` form; once its image has left storage it names no object, and
+ * the answer is empty.
  */
 export function toObjectName(value: string, privateDir: string): string {
+  // A capture whose image has left storage names no object (#68).
+  if (isPurgedStorageKey(value)) return "";
+
   if (value.match(STORAGE_URL)?.[0] === value) {
     return splitStorageUrl(value).objectName;
   }

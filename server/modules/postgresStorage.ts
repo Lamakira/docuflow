@@ -171,7 +171,7 @@ import {
   type ScreenshotListOptions,
 } from "./activity/evidence";
 import { notDuplicateCapture } from "./activity/duplicates";
-import { getScreenshotPolicy, upsertScreenshotPolicy } from "./activity/policy";
+import { getScreenshotPolicy, saveScreenshotPolicy, upsertScreenshotPolicy } from "./activity/policy";
 import type { ScreenshotCoverageReport } from "./activity/persistence";
 import { getAllowedTimezones, upsertAllowedTimezones, upsertWorkspaceTimeZone } from "./time/schedule";
 import { applyTimerCommand, listTimerCommands } from "./time/commands";
@@ -4417,15 +4417,33 @@ export class DatabaseStorage implements IStorage {
  * interval pair out of order, leaves every setting as it was. Callers validate
  * each value first.
  */
-export async function saveOrgSettings(change: {
-  timeZone?: string;
-  screenshotPolicy?: Partial<ScreenshotPolicy>;
-  allowedTimezones?: string[];
-  helpCenterScreenshots?: Record<string, string | null>;
-}): Promise<void> {
+export async function saveOrgSettings(
+  change: {
+    timeZone?: string;
+    screenshotPolicy?: Partial<ScreenshotPolicy>;
+    allowedTimezones?: string[];
+    helpCenterScreenshots?: Record<string, string | null>;
+  },
+  actor?: { userId: string },
+): Promise<void> {
   await db.transaction(async (tx) => {
     if (change.timeZone !== undefined) await upsertWorkspaceTimeZone(change.timeZone, tx);
-    if (change.screenshotPolicy) await upsertScreenshotPolicy(change.screenshotPolicy, tx);
+    if (change.screenshotPolicy) {
+      const { retention } = await saveScreenshotPolicy(change.screenshotPolicy, tx);
+      // A change of retention period decides what leaves storage: it names its author (#68).
+      if (retention) {
+        await tx.insert(auditEvents).values(
+          stampWorkspace({
+            actorKind: "user" as const,
+            actorId: actor?.userId ?? null,
+            action: "tracking_policy.retention_changed",
+            resourceType: "org_settings",
+            resourceId: "default",
+            payload: { fromMonths: retention.from, toMonths: retention.to },
+          }),
+        );
+      }
+    }
     if (change.allowedTimezones !== undefined) await upsertAllowedTimezones(change.allowedTimezones, tx);
     if (change.helpCenterScreenshots) await mergeHelpCenterScreenshots(change.helpCenterScreenshots, tx);
   });

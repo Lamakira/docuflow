@@ -8,6 +8,9 @@ import {
   activityEvidencePath,
   composeActivity,
   trackingPolicyPath,
+  batchSkippedCopy,
+  composeTrackingPolicy,
+  composeActivityGallery,
   type ActivityEvidenceInput,
   type ActivityInput,
 } from "../../client/src/v2/activity";
@@ -86,6 +89,34 @@ describe("Activity routing (#191)", () => {
   });
 });
 
+describe("Capture image retention (#68)", () => {
+  it("marks a capture whose image left storage, on the row and on the gallery tile", () => {
+    const input = emptyActivity({
+      evidence: [shot("ev-gone", { imagePurgedAt: "2026-09-09T00:00:00.000Z" }), shot("ev-kept")],
+    });
+    const kept = (items: Array<{ id: string; imageKept: boolean }>) =>
+      Object.fromEntries(items.map((item) => [item.id, item.imageKept]));
+    const expected = { "ev-gone": false, "ev-kept": true };
+
+    expect(kept(composeActivity(input).rows)).toEqual(expected);
+    const gallery = composeActivityGallery({ ...input, selectedIds: [] });
+    expect(kept(gallery.groups.flatMap((group) => group.tiles))).toEqual(expected);
+  });
+
+  it("says how long images are kept", () => {
+    const last = (retentionMonths: 6 | null) =>
+      composeTrackingPolicy({ ...DEFAULT_SCREENSHOT_POLICY, retentionMonths }).at(-1);
+    expect(last(6)).toEqual({ label: "Images", value: "Kept for 6 months" });
+    expect(last(null)).toEqual({ label: "Images", value: "Kept for ever" });
+  });
+
+  it("says how many selected captures a batch download skipped", () => {
+    expect(batchSkippedCopy(0)).toBeNull();
+    expect(batchSkippedCopy(1)).toBe("1 capture has no image left to download");
+    expect(batchSkippedCopy(3)).toBe("3 captures have no image left to download");
+  });
+});
+
 describe("Activity from Activity Evidence (#191)", () => {
   it("empty Workspace uses empty geometry and never shows sample names or productivity copy", () => {
     const page = composeActivity(emptyActivity());
@@ -138,6 +169,7 @@ describe("Activity from Activity Evidence (#191)", () => {
       source: "Desktop Device",
       expanded: true,
       imageSrc: "/api/time-tracking/screenshots/ev-1/image",
+      imageKept: true,
     });
     expect(page.rows[1]).toMatchObject({
       id: "ev-2",
@@ -155,6 +187,7 @@ describe("Activity from Activity Evidence (#191)", () => {
       { label: "Hours", value: "Any hours" },
       { label: "Idle", value: "Pause after 10 min, asked first" },
       { label: "Low activity", value: "Below 10 % keyboard and mouse" },
+      { label: "Images", value: "Kept for ever" },
     ]);
     expect(page.policyFootnote?.toLowerCase()).toContain("tracking policy");
     expect(JSON.stringify(page.policyLines).toLowerCase()).not.toContain("productivity");
@@ -177,6 +210,7 @@ describe("Activity from Activity Evidence (#191)", () => {
       { label: "Hours", value: "22:00-06:00, computer clock" },
       { label: "Idle", value: "Pause after 10 min, without asking" },
       { label: "Low activity", value: "Below 10 % keyboard and mouse" },
+      { label: "Images", value: "Kept for ever" },
     ]);
   });
 

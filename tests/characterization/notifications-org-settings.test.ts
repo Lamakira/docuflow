@@ -88,6 +88,8 @@ describe("notifications and org settings (characterization)", () => {
       lowActivityThresholdPercent: 10,
       // One Timer at a time until an Administrator allows Simultaneous Timers (#400).
       simultaneousTimersEnabled: false,
+      // A Workspace that chose nothing keeps every image (#68).
+      retentionMonths: null,
     });
     expect(res.body.allowedTimezones).toEqual([]);
     expect(res.body.timeZone).toBe("America/Toronto");

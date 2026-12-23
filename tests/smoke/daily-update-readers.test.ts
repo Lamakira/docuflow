@@ -163,8 +163,10 @@ describe("Workspace time zone (#341)", () => {
     expect(await createdZone("Asia/Tokyo")).toBe("Asia/Tokyo");
   });
 
+  // The settings row is always written since #68 (it carries the 12 months a new
+  // Workspace keeps images), so the fallback is the column's default, stored.
   it("falls back silently when the zone is unknown", async () => {
-    expect(await createdZone("Mars/Olympus")).toBeNull();
-    expect(await createdZone(42)).toBeNull();
+    expect(await createdZone("Mars/Olympus")).toBe("America/Toronto");
+    expect(await createdZone(42)).toBe("America/Toronto");
   });
 });

@@ -397,6 +397,19 @@ describe("Project Dossier remaining tabs from live records (#188)", () => {
     expect(dossier.tabs.find((tab) => tab.id === "time")?.count).toBe("1");
   });
 
+  it("marks a capture whose image left storage, so the record never asks for it (#68)", () => {
+    const tilesFor = (imagePurgedAt: string | null) =>
+      composeDossier(
+        emptyInput({
+          tab: "activity",
+          project: liveProject(),
+          screenshots: [{ id: "s1", capturedAt: new Date(2026, 8, 8, 12, 40, 0), userId: "user-2", imagePurgedAt }],
+        }),
+      ).evidence.tiles;
+    expect(tilesFor("2026-09-09T00:00:00.000Z")[0].imageKept).toBe(false);
+    expect(tilesFor(null)[0].imageKept).toBe(true);
+  });
+
   it("Activity shows allowed Activity Evidence and never staggers a screenshot grid", () => {
     const empty = composeDossier(emptyInput({ tab: "activity", project: liveProject() }));
     expect(empty.evidence.empty).toBe(true);

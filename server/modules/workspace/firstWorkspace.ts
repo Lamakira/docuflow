@@ -14,6 +14,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNull, ne } from "drizzle-orm";
 import {
+  NEW_WORKSPACE_RETENTION_MONTHS,
   auditEvents,
   capabilities,
   memberships,
@@ -22,6 +23,7 @@ import {
   workspaceRoleCapabilities,
   workspaceRoles,
   workspaces,
+  type ScreenshotPolicy,
 } from "@shared/schema";
 import { WORKSPACE_NAME_MAX, workspaceNameError } from "@shared/workspaceName";
 import { parsePlanIntent } from "@shared/planIntent";
@@ -87,6 +89,14 @@ export class WorkspaceHasMembersError extends Error {
   }
 }
 
+export class WorkspaceUnderLegalHoldError extends Error {
+  readonly statusCode = 409;
+  constructor() {
+    super("This Workspace is under a Legal Hold and cannot be deleted. Contact DocuFlow support.");
+    this.name = "WorkspaceUnderLegalHoldError";
+  }
+}
+
 export class WorkspaceConfirmationError extends Error {
   readonly statusCode = 400;
   constructor() {
@@ -140,9 +150,16 @@ export async function createWorkspace(
   await runWithWorkspaceContext({ workspaceId }, async () => {
     await db.transaction(async (tx) => {
       await tx.insert(workspaces).values({ id: workspaceId, name });
-      if (timeZone) {
-        await tx.insert(orgSettings).values({ id: "default", workspaceId, timeZone });
-      }
+      // Always written (#68): a new Workspace keeps capture images for 12
+      // months, and only this row says so. The built-in default is "never".
+      await tx.insert(orgSettings).values({
+        id: "default",
+        workspaceId,
+        // Only the choice: every reader lays the stored policy over the defaults,
+        // so the other rules keep following them until someone saves the policy.
+        screenshotPolicy: { retentionMonths: NEW_WORKSPACE_RETENTION_MONTHS } as ScreenshotPolicy,
+        ...(timeZone ? { timeZone } : {}),
+      });
 
       const roles = await tx
         .insert(workspaceRoles)
@@ -360,11 +377,14 @@ async function deleteInContext(
   if (others.length > 0) throw new WorkspaceHasMembersError();
 
   const [workspace] = await db
-    .select({ name: workspaces.name })
+    .select({ name: workspaces.name, legalHoldAt: workspaces.legalHoldAt })
     .from(workspaces)
     .where(eq(workspaces.id, workspaceId))
     .limit(1);
   if (!workspace) throw new WorkspaceNotOwnedError();
+  // A Legal Hold preserves the Workspace (ADR-0015, #68). The database refuses
+  // the delete too (migration 0046); this is the answer the Owner can read.
+  if (workspace.legalHoldAt) throw new WorkspaceUnderLegalHoldError();
   if (typeof input.confirmName !== "string" || input.confirmName !== workspace.name) {
     throw new WorkspaceConfirmationError();
   }
