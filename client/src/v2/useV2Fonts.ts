@@ -1,7 +1,11 @@
 import { useEffect } from "react";
 
-const FONTSHARE_HREF =
-  "https://api.fontshare.com/v2/css?f[]=cabinet-grotesk@800,700&f[]=switzer@400,500,600,700&display=swap";
+/**
+ * One request per font. Asked for both at once, Fontshare returns the
+ * first and may answer the second with a font nobody asked for; the text then
+ * falls back to the system font, and the browser keeps that answer for a day.
+ */
+const V2_FONTS = ["cabinet-grotesk@800,700", "switzer@400,500,600,700"];
 
 /**
  * Shares one resource between many users: `setup` runs for the first, the
@@ -25,14 +29,19 @@ export function createRefCounted(setup: () => () => void): () => () => void {
   };
 }
 
-const acquireFonts = createRefCounted(() => {
-  const link = document.createElement("link");
-  link.rel = "stylesheet";
-  link.href = FONTSHARE_HREF;
-  link.setAttribute("data-df-v2-fonts", "true");
-  document.head.appendChild(link);
-  return () => link.remove();
-});
+export function mountV2Fonts(): () => void {
+  const links = V2_FONTS.map((font) => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = `https://api.fontshare.com/v2/css?f[]=${font}&display=swap`;
+    link.setAttribute("data-df-v2-fonts", "true");
+    document.head.appendChild(link);
+    return link;
+  });
+  return () => links.forEach((link) => link.remove());
+}
+
+const acquireFonts = createRefCounted(mountV2Fonts);
 
 /**
  * Loads the v2 fonts for whichever v2 surfaces are mounted. Reference-counted:
