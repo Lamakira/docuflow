@@ -1,12 +1,12 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoadingScreen } from "../../client/src/components/LoadingScreen";
 import { BrandLockup, BrandMark } from "../../client/src/v2/BrandMark";
-import { createRefCounted } from "../../client/src/v2/useV2Fonts";
+import { createRefCounted, mountV2Fonts } from "../../client/src/v2/useV2Fonts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
@@ -183,5 +183,47 @@ describe("v2 fonts are shared, not owned (#326)", () => {
     expect(log).toEqual(["add"]);
     b();
     expect(log).toEqual(["add", "remove"]);
+  });
+});
+
+describe("each v2 font is asked for on its own", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  type FakeLink = { rel?: string; href?: string; setAttribute: () => void; remove: () => void };
+
+  /** The one part of the document the fonts touch. */
+  function stubHead(): FakeLink[] {
+    const head: FakeLink[] = [];
+    vi.stubGlobal("document", {
+      createElement: () => {
+        const link: FakeLink = { setAttribute: () => {}, remove: () => void head.splice(head.indexOf(link), 1) };
+        return link;
+      },
+      head: { appendChild: (link: FakeLink) => head.push(link) },
+    });
+    return head;
+  }
+
+  it("sends one request per font, with the weights the v2 styles use, and removes them all", () => {
+    const head = stubHead();
+    const unmount = mountV2Fonts();
+
+    expect(head.every((link) => link.rel === "stylesheet")).toBe(true);
+    // Fontshare answers the first font of a request and may swap the next for
+    // one nobody asked for: Switzer came back as Satoshi on 2026-12-28.
+    expect(head.map((link) => new URL(link.href!).searchParams.getAll("f[]"))).toEqual([
+      ["cabinet-grotesk@800,700"],
+      ["switzer@400,500,600,700"],
+    ]);
+
+    unmount();
+    expect(head).toEqual([]);
+  });
+
+  it("asks Fontshare from useV2Fonts alone", () => {
+    const sources = readdirSync(join(ROOT, "client"), { recursive: true, encoding: "utf8" })
+      .filter((rel) => /\.(tsx?|css|html)$/.test(rel))
+      .filter((rel) => read(join("client", rel)).includes("fontshare.com"));
+    expect(sources).toEqual([join("src", "v2", "useV2Fonts.ts")]);
   });
 });
