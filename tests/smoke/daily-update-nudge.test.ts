@@ -66,7 +66,7 @@ describe("Daily Update nudge Job", () => {
     const worker = createJobRunner({
       role: "worker",
       jobs,
-      handlers: { [DAILY_UPDATE_NUDGE_JOB]: handleDailyUpdateNudgeJob },
+      handlers: { [DAILY_UPDATE_NUDGE_JOB]: (job) => handleDailyUpdateNudgeJob(job, at) },
       claimerId: "worker-1",
     });
 
@@ -110,7 +110,7 @@ describe("Daily Update nudge Job", () => {
         attempt: 2,
         maxAttempts: 5,
         claimedBy: "worker-1",
-      })
+      }, at)
     );
 
     expect(await inSeededWorkspace(() => storage.getUserNotifications(user.id))).toHaveLength(1);

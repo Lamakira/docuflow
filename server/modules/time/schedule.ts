@@ -1,12 +1,21 @@
 /**
  * Work Schedule — owned by the Time module (#117, ADR-0008).
  * `org_settings` stays unowned (shared with Activity's Tracking Policy); this
- * engine reads and writes the workspace timezone list stored there, and the
- * Workspace time zone the Workday is counted in (#341).
+ * engine reads and writes the workspace timezone list stored there, the
+ * Workspace time zone the Workday is counted in (#341), and the working days
+ * and hour of the Daily Update reminder (#439).
  */
 
 import { and, eq } from "drizzle-orm";
 import { DEFAULT_ALLOWED_TIMEZONES, DEFAULT_WORKSPACE_TIME_ZONE, orgSettings } from "@shared/schema";
+import {
+  DEFAULT_REMINDER_HOUR,
+  DEFAULT_WORKING_DAYS,
+  normalizeWorkingDays,
+  sameWorkingDays,
+  type WorkSchedule,
+  type WorkScheduleSettings,
+} from "@shared/workSchedule";
 import { db } from "../../db";
 import { inWorkspace, requireWorkspaceContext, stampWorkspace } from "../../workspaceContext";
 
@@ -19,7 +28,7 @@ export async function getAllowedTimezones(): Promise<string[]> {
   return row?.allowedTimezones ?? DEFAULT_ALLOWED_TIMEZONES;
 }
 
-type Executor = Pick<typeof db, "insert">;
+type Executor = Pick<typeof db, "insert" | "select">;
 
 /** Pass a transaction to save the list with other settings at once (F108). */
 export async function upsertAllowedTimezones(timezones: string[], executor: Executor = db): Promise<void> {
@@ -41,6 +50,57 @@ export async function getWorkspaceTimeZone(): Promise<string> {
     .from(orgSettings)
     .where(and(inWorkspace(orgSettings), eq(orgSettings.id, "default")));
   return row?.timeZone ?? DEFAULT_WORKSPACE_TIME_ZONE;
+}
+
+function defaultSettings(): WorkScheduleSettings {
+  return { workingDays: [...DEFAULT_WORKING_DAYS], reminderHour: DEFAULT_REMINDER_HOUR };
+}
+
+/**
+ * The Work Schedule (#439). A Workspace that never saved settings reads the
+ * defaults; an empty `workingDays` is a saved choice, never replaced by them.
+ */
+export async function getWorkSchedule(): Promise<WorkSchedule> {
+  requireWorkspaceContext();
+  const [row] = await db
+    .select({
+      timeZone: orgSettings.timeZone,
+      workingDays: orgSettings.workingDays,
+      reminderHour: orgSettings.reminderHour,
+    })
+    .from(orgSettings)
+    .where(and(inWorkspace(orgSettings), eq(orgSettings.id, "default")));
+  return row ?? { timeZone: DEFAULT_WORKSPACE_TIME_ZONE, ...defaultSettings() };
+}
+
+/**
+ * Saves the days, the hour, or both (#439), and says what moved so the caller
+ * can record it; null when the save changes nothing. Callers validate first.
+ */
+export async function saveWorkSchedule(
+  change: Partial<WorkScheduleSettings>,
+  executor: Executor = db,
+): Promise<{ from: WorkScheduleSettings; to: WorkScheduleSettings } | null> {
+  requireWorkspaceContext();
+  const [row] = await executor
+    .select({ workingDays: orgSettings.workingDays, reminderHour: orgSettings.reminderHour })
+    .from(orgSettings)
+    .where(and(inWorkspace(orgSettings), eq(orgSettings.id, "default")))
+    .for("update");
+  const from = row ?? defaultSettings();
+  const to = {
+    workingDays: change.workingDays ? normalizeWorkingDays(change.workingDays) : from.workingDays,
+    reminderHour: change.reminderHour ?? from.reminderHour,
+  };
+  if (to.reminderHour === from.reminderHour && sameWorkingDays(to.workingDays, from.workingDays)) return null;
+  await executor
+    .insert(orgSettings)
+    .values(stampWorkspace({ id: "default", ...to, updatedAt: new Date() }))
+    .onConflictDoUpdate({
+      target: [orgSettings.workspaceId, orgSettings.id],
+      set: { ...to, updatedAt: new Date() },
+    });
+  return { from, to };
 }
 
 /** Callers validate the name first (`isIanaTimeZone`). */

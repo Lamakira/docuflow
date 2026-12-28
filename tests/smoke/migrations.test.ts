@@ -250,6 +250,7 @@ describe("migration journal", () => {
       "0044_daily_updates_grants",
       "0045_simultaneous_timers",
       "0046_capture_image_purge",
+      "0047_work_schedule",
     ]);
     const ledger = await withClient(scratch, (client) =>
       client.query<{ version: string; baselined: boolean }>(
@@ -304,6 +305,7 @@ describe("migration journal", () => {
       { version: "0044_daily_updates_grants", baselined: false },
       { version: "0045_simultaneous_timers", baselined: false },
       { version: "0046_capture_image_purge", baselined: false },
+      { version: "0047_work_schedule", baselined: false },
     ]);
   });
 

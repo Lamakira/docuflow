@@ -118,7 +118,7 @@ export async function sendReminderDueEmail(
   }
 }
 
-// Send a 6 PM reminder to submit the daily update
+// The reminder to submit the daily update; the Work Schedule decides when (#439)
 export async function sendDailyUpdateReminderEmail(
   toEmail: string,
   recipientName: string,

@@ -6,6 +6,7 @@
 
 import { emptyKindOf, emptyModelOf, type EmptyModel } from "./emptyState";
 import { dailyUpdateBlockageTypeOptions, dailyUpdateStatusOptions } from "@shared/schema";
+import { weekdayName } from "@shared/workSchedule";
 import { canManageAdministration } from "./administration";
 import { chromeRefusal } from "./chrome";
 import { formatDateChip, formatWhen, memberName } from "./today";
@@ -213,6 +214,10 @@ export type TeamDailyUpdatesInput = {
   memberFilter: string;
   /** The Range filter in days (`1`, `7`, `14`, `30`); omitted reads as the widest. */
   rangeDays?: string;
+  /** From today-status (#439); omitted while it is not read. */
+  workingDay?: boolean;
+  /** The Workday today-status answered for, "YYYY-MM-DD" in the Workspace time zone. */
+  date?: string;
 };
 
 export type TeamDailyUpdateRow = {
@@ -242,6 +247,9 @@ export type TeamDailyUpdatesModel =
       missing: Array<{ id: string; name: string }>;
       submittedEmptyCopy: string;
       missingEmptyCopy: string;
+      /** Stands in place of the Missing list on a non-working day; `null` on a working one. */
+      offDayLine: string | null;
+      todayChip: string;
       empty: boolean;
       /** `none`: nothing in the widest Range; `range`: nothing in a shorter one; `filtered`: a search, status or Member hides it (#325). */
       emptyState: EmptyModel | null;
@@ -446,6 +454,9 @@ export function composeTeamDailyUpdates(input: TeamDailyUpdatesInput): TeamDaily
   const rangeWindow = input.rangeDays === "1" ? "today" : `in the last ${input.rangeDays} days`;
   const submitted = input.submittedToday.map(teamMemberChip);
   const missing = input.missingToday.map(teamMemberChip);
+  // The day is the server's: the browser may already be on another one.
+  const offDayLine =
+    input.workingDay === false && input.date ? `${weekdayName(input.date)} is not a working day.` : null;
 
   return {
     kind: "ready",
@@ -459,8 +470,15 @@ export function composeTeamDailyUpdates(input: TeamDailyUpdatesInput): TeamDaily
     ],
     submitted,
     missing,
-    submittedEmptyCopy:
-      submitted.length === 0 && missing.length === 0
+    offDayLine,
+    todayChip: offDayLine
+      ? `${submitted.length} submitted`
+      : `${submitted.length} of ${submitted.length + missing.length} submitted`,
+    submittedEmptyCopy: offDayLine
+      ? submitted.length === 0
+        ? "No one has submitted a Daily Update today."
+        : ""
+      : submitted.length === 0 && missing.length === 0
         ? "No Members to review today."
         : submitted.length === 0
           ? "No one has submitted a Daily Update today yet."

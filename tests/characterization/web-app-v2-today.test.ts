@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { remindToastMessage } from "../../client/src/v2/dailyUpdate";
 import { matchV2Route } from "../../client/src/v2/presentation";
@@ -580,5 +581,52 @@ describe("Today review fixes after code review (#370)", () => {
     );
     expect(today.projects.map((row) => row.id)).toEqual(["tenth"]);
     expect(today.projectsTotal).toBe(1);
+  });
+});
+
+describe("Today on a non-working day (#439)", () => {
+  const users = [
+    { id: "user-1", firstName: "Sam", lastName: "Lee", email: "sam@example.com" },
+    { id: "u2", firstName: "Pat", lastName: "Ng", email: "pat@example.com" },
+    { id: "u3", firstName: "Ada", lastName: "Obi", email: "ada@example.com" },
+    { id: "u4", firstName: "Bo", lastName: "Sen", email: "bo@example.com" },
+  ];
+  const states = (input: Partial<TodayInput>) =>
+    Object.fromEntries(composeToday(emptyInput({ users, ...input })).workday.members.map((row) => [row.id, row.state]));
+
+  it("marks only who submitted, and nobody as missing", () => {
+    expect(
+      states({
+        missingDailyUpdates: [],
+        workingDay: false,
+        submittedDailyUpdates: [{ id: "u2" }, { id: "u4" }],
+        trackingUserId: "u4",
+      }),
+    ).toEqual({ "user-1": null, u2: "UPDATE POSTED", u3: null, u4: "TRACKING" });
+  });
+
+  it("offers no Remind row and counts nothing for it", () => {
+    const today = composeToday(emptyInput({ users, missingDailyUpdates: [PAT], workingDay: false }));
+    expect(today.attention).toEqual([]);
+    expect(today.subhead).toBe("Nothing needs you yet.");
+    expect(today.workday.members.map((row) => row.state)).not.toContain("UPDATE MISSING");
+  });
+
+  it("is unchanged on a working day", () => {
+    expect(states({ missingDailyUpdates: [PAT], workingDay: true, submittedDailyUpdates: [] })).toEqual({
+      "user-1": "UPDATE POSTED",
+      u2: "UPDATE MISSING",
+      u3: "UPDATE POSTED",
+      u4: "UPDATE POSTED",
+    });
+  });
+
+  it("passes the server's day through, and re-reads it when Remind fails", () => {
+    const source = readFileSync(new URL("../../client/src/v2/V2Today.tsx", import.meta.url), "utf8");
+    expect(source).toContain("workingDay: todayStatus?.workingDay");
+    expect(source).toContain("submittedDailyUpdates: todayStatus?.submitted");
+    expect(source).toMatch(
+      /onError: \(error: Error\) => \{[^}]*?invalidateQueries\(\{ queryKey: \[adminDailyUpdateTodayStatusPath\(\)\] \}\);\s*if \(error\.message/,
+    );
   });
 });

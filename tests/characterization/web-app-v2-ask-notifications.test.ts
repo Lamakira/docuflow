@@ -260,3 +260,36 @@ function reducedMotionCss(): string {
     .map((match) => match[1])
     .join("\n");
 }
+
+describe("when the Daily Update reminder goes out, where Members set its email (#439)", () => {
+  const schedule = { timeZone: "Africa/Porto-Novo", workingDays: [1, 2, 3, 4, 5], reminderHour: 18 };
+  const notes = (workSchedule?: typeof schedule | null) =>
+    composeDeliveryPreference({ workspaceName: "Harbour View", emailByCategory: {}, workSchedule }).rows.map((row) => [
+      row.id,
+      row.note,
+    ]);
+
+  it("says the days, the hour and the zone under Reminders alone", () => {
+    expect(notes(schedule).filter(([, note]) => note !== null)).toEqual([
+      [
+        "reminders",
+        "Daily Update reminders go out from 18:00, Monday to Friday, in the Africa/Porto-Novo time zone.",
+      ],
+    ]);
+    expect(notes({ ...schedule, workingDays: [] })[1]).toEqual(["reminders", "No Daily Update reminder is sent."]);
+  });
+
+  it("says nothing while the schedule is not read", () => {
+    expect(notes().every(([, note]) => note === null)).toBe(true);
+    expect(notes(null).every(([, note]) => note === null)).toBe(true);
+  });
+
+  it("reads it per Workspace, and tells a failed read from a silent one", () => {
+    expect(askPanelSource).toContain('queryKey: ["/api/work-schedule", workspaceId]');
+    expect(askPanelSource).toContain('apiRequest("GET", "/api/work-schedule")');
+    expect(askPanelSource).toContain("workSchedule: workSchedule.data");
+    expect(askPanelSource).toContain("{row.note}");
+    expect(askPanelSource).toContain("<V2EmptyLine>The reminder schedule could not be loaded.</V2EmptyLine>");
+    expect(askPanelSource).not.toContain('"PATCH", "/api/work-schedule"');
+  });
+});

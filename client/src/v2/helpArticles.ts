@@ -448,6 +448,10 @@ export const HELP_ARTICLES: HelpArticle[] = [
           },
           {
             kind: "p",
+            text: "The working days and the reminder time of the Daily Update reminder are changed there too. They start as Monday to Friday, from 18:00. Uncheck every day to stop the reminder.",
+          },
+          {
+            kind: "p",
             text: "Invite and manage Members in People: Invite sends an invitation, and each Member has a Workspace role.",
           },
         ],
