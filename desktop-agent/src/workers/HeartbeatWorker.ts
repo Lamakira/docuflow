@@ -1,7 +1,8 @@
 /**
  * Heartbeat worker — sends periodic heartbeats to the server.
  *
- * Interval: 60 seconds.
+ * One a minute while a Timer runs or someone is at the computer (a web-started Timer
+ * and the Device's Online status depend on it), and every 30 minutes otherwise.
  * Includes deviceId, active time entry, and client info.
  *
  * Phase 3 MVP
@@ -35,20 +36,24 @@ export class HeartbeatWorker {
   private onTimerSync: TimerSyncCallback | null;
   private onPolicySync: PolicySyncCallback | null;
   private onPolicyRefreshFailed: PolicyRefreshFailedCallback | null;
-  private lastIdleHeartbeatAt: number | null = null;
+  private isAttended: () => boolean;
+  private lastAttemptAt: number | null = null;
 
   constructor(
     apiClient: ApiClient,
     store: AgentStore,
     onTimerSync?: TimerSyncCallback,
     onPolicySync?: PolicySyncCallback,
-    onPolicyRefreshFailed?: PolicyRefreshFailedCallback
+    onPolicyRefreshFailed?: PolicyRefreshFailedCallback,
+    /** Injected so this file needs no Electron; unknown means attended. */
+    isAttended: () => boolean = () => true
   ) {
     this.apiClient = apiClient;
     this.store = store;
     this.onTimerSync = onTimerSync ?? null;
     this.onPolicySync = onPolicySync ?? null;
     this.onPolicyRefreshFailed = onPolicyRefreshFailed ?? null;
+    this.isAttended = isAttended;
   }
 
   start(): void {
@@ -76,15 +81,17 @@ export class HeartbeatWorker {
     try {
       const deviceId = this.store.getDeviceId();
       if (!deviceId) return;
-      // An installed but unused agent must not keep the production DB awake.
+      // An unattended agent with no Timer must not keep the production DB awake.
       // Running timers still need minute heartbeats for correct time accrual.
       const running = this.store.getTimers().some((timer) => timer.status === "running")
         || this.store.getTimerStatus() === "running";
       const now = Date.now();
-      if (!running && this.lastIdleHeartbeatAt !== null
-        && now - this.lastIdleHeartbeatAt < IDLE_HEARTBEAT_INTERVAL_MS) return;
-      // Back off failed attempts too; an outage must not create an idle retry storm.
-      this.lastIdleHeartbeatAt = now;
+      // Presence is read last: on GNOME it spawns a process.
+      if (!running && this.lastAttemptAt !== null
+        && now - this.lastAttemptAt < IDLE_HEARTBEAT_INTERVAL_MS
+        && !this.isAttended()) return;
+      // Failed attempts count too; an outage must not create an unattended retry storm.
+      this.lastAttemptAt = now;
 
       const requestedAtMono = performance.now();
       const result = await this.apiClient.sendHeartbeat({
