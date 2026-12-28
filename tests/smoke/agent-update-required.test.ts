@@ -289,7 +289,7 @@ describe("agent update required (#398)", () => {
     expect(touched).not.toHaveBeenCalled();
   });
 
-  it("does not poll the Timer every 5 s while blocked: each poll would only be refused", () => {
+  it("does not read the Timer while blocked: the read would only be refused", () => {
     const main = fs.readFileSync(path.resolve(import.meta.dirname, "../../desktop-agent/src/main/index.ts"), "utf8");
     const body = main.slice(main.indexOf("async function syncTimerFromServer"));
     expect(body.slice(0, body.indexOf("try {"))).toMatch(/if \(updateGate\.state\) return;/);

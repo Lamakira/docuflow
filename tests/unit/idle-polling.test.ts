@@ -4,7 +4,8 @@ import { BACKGROUND_SCAN_MS, IDLE_POOL_OPTIONS, VISIBLE_POLL_MS } from "../../sh
 import { startVisiblePolling } from "../../client/src/lib/visiblePolling";
 import { HeartbeatWorker } from "../../desktop-agent/src/workers/HeartbeatWorker";
 import type { AgentStore } from "../../desktop-agent/src/lib/AgentStore";
-import type { ApiClient } from "../../desktop-agent/src/lib/ApiClient";
+import type { ApiClient, ServerTimerSummary } from "../../desktop-agent/src/lib/ApiClient";
+import { isAttended } from "../../desktop-agent/src/lib/presence";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -53,7 +54,7 @@ describe("database idle query policy", () => {
 });
 
 describe("desktop idle heartbeats", () => {
-  function fixture() {
+  function fixture({ onTimerSync }: { onTimerSync?: (timers: ServerTimerSummary[]) => void } = {}) {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-02T12:00:00Z"));
     let status = "stopped";
@@ -66,8 +67,18 @@ describe("desktop idle heartbeats", () => {
       getClientVersion: () => "test",
       touchActivity: vi.fn(),
     };
-    const worker = new HeartbeatWorker({ sendHeartbeat } as unknown as ApiClient, store as unknown as AgentStore);
-    return { worker, sendHeartbeat, setStatus: (value: string) => { status = value; } };
+    let attended = false;
+    const api = { sendHeartbeat } as unknown as ApiClient;
+    const agentStore = store as unknown as AgentStore;
+    const worker = new HeartbeatWorker(api, agentStore, onTimerSync, undefined, undefined, () => attended);
+    return {
+      worker,
+      sendHeartbeat,
+      api,
+      agentStore,
+      setStatus: (value: string) => { status = value; },
+      setAttended: (value: boolean) => { attended = value; },
+    };
   }
 
   it("sends nothing for 30 minutes after an idle heartbeat", async () => {
@@ -110,5 +121,88 @@ describe("desktop idle heartbeats", () => {
     await vi.advanceTimersByTimeAsync(20 * 60_000);
     expect(sendHeartbeat).toHaveBeenCalledTimes(1);
     worker.stop();
+  });
+
+  it("sends a heartbeat each minute while someone is at the computer with no Timer", async () => {
+    const { worker, sendHeartbeat, setAttended } = fixture();
+    setAttended(true);
+    worker.start();
+    await vi.advanceTimersByTimeAsync(2_000 + 3 * 60_000);
+    expect(sendHeartbeat).toHaveBeenCalledTimes(4);
+    worker.stop();
+  });
+
+  it("sends within a minute once someone comes back", async () => {
+    const { worker, sendHeartbeat, setAttended } = fixture();
+    worker.start();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(sendHeartbeat).toHaveBeenCalledTimes(1);
+    setAttended(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sendHeartbeat).toHaveBeenCalledTimes(2);
+    worker.stop();
+  });
+
+  it("backs off again once someone leaves", async () => {
+    const { worker, sendHeartbeat, setAttended } = fixture();
+    setAttended(true);
+    worker.start();
+    await vi.advanceTimersByTimeAsync(2_000 + 3 * 60_000);
+    expect(sendHeartbeat).toHaveBeenCalledTimes(4);
+    setAttended(false);
+    await vi.advanceTimersByTimeAsync(29 * 60_000);
+    expect(sendHeartbeat).toHaveBeenCalledTimes(4);
+    worker.stop();
+  });
+
+  it("sees a Timer started from the web within a minute while someone is at the computer", async () => {
+    const onTimerSync = vi.fn();
+    const { worker, sendHeartbeat, setAttended } = fixture({ onTimerSync });
+    const timer: ServerTimerSummary = { entryId: "web-entry", status: "running", duration: 0 };
+    sendHeartbeat.mockResolvedValueOnce({ serverTime: "now", screenshotPolicy: {}, timers: [] });
+    sendHeartbeat.mockResolvedValue({ serverTime: "now", screenshotPolicy: {}, timers: [timer] });
+    setAttended(true);
+    worker.start();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(onTimerSync).toHaveBeenLastCalledWith([], expect.any(Number));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(onTimerSync).toHaveBeenLastCalledWith([timer], expect.any(Number));
+    worker.stop();
+  });
+
+  it("retries failed heartbeats each minute while someone is at the computer", async () => {
+    const { worker, sendHeartbeat, setAttended } = fixture();
+    sendHeartbeat.mockRejectedValue(new Error("offline"));
+    setAttended(true);
+    worker.start();
+    await vi.advanceTimersByTimeAsync(2_000 + 3 * 60_000);
+    expect(sendHeartbeat).toHaveBeenCalledTimes(4);
+    worker.stop();
+  });
+
+  it("sends each minute when no presence reading is given", async () => {
+    const { sendHeartbeat, api, agentStore } = fixture();
+    const worker = new HeartbeatWorker(api, agentStore);
+    worker.start();
+    await vi.advanceTimersByTimeAsync(2_000 + 3 * 60_000);
+    expect(sendHeartbeat).toHaveBeenCalledTimes(4);
+    worker.stop();
+  });
+});
+
+describe("desktop presence", () => {
+  it("counts someone as attending under three minutes of idle, or when idle cannot be read", () => {
+    expect(isAttended({ seconds: 0, reliable: true })).toBe(true);
+    expect(isAttended({ seconds: 179, reliable: true })).toBe(true);
+    expect(isAttended({ seconds: 180, reliable: true })).toBe(false);
+    expect(isAttended({ seconds: 3600, reliable: true })).toBe(false);
+    expect(isAttended({ seconds: 3600, reliable: false })).toBe(true);
+  });
+
+  it("gives the heartbeat the presence reading and no longer polls the Timer on its own", () => {
+    const main = readFileSync("desktop-agent/src/main/index.ts", "utf8");
+    const start = main.indexOf("new HeartbeatWorker(");
+    expect(main.slice(start, main.indexOf(");\n", start))).toContain("isAttended(readIdleNow())");
+    expect(main).not.toMatch(/setInterval\([^\n]*syncTimerFromServer/);
   });
 });

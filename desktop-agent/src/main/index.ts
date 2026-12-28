@@ -88,6 +88,7 @@ import { applyOpenAtLoginDefault, linuxAutostartPath, readLinuxOpenAtLogin, writ
 import { nextActiveSince, noTimerReminderDue } from "../lib/noTimerReminder";
 import { isWaylandSession, shouldSkipWaylandCaptures } from "../lib/platform";
 import { IdleFlow } from "../lib/idleFlow";
+import { isAttended, type IdleReading } from "../lib/presence";
 import { droppedIdleCommands, pauseCommandAt, pauseForSystemAway, stopCommandAt, type TimerCommandDraft } from "../lib/systemAway";
 import { timerSyncApplies } from "../lib/timerResync";
 import {
@@ -272,7 +273,6 @@ let heartbeatWorker: HeartbeatWorker | null = null;
 let activityWorker: ActivityWorker | null = null;
 let syncWorker: SyncWorker | null = null;
 let screenshotWorker: ScreenCaptureWorker | null = null;
-let resyncInterval: ReturnType<typeof setInterval> | null = null;
 let deletedCapturesInterval: ReturnType<typeof setInterval> | null = null;
 let workedTodayInterval: ReturnType<typeof setInterval> | null = null;
 let pausedReminderInterval: ReturnType<typeof setInterval> | null = null;
@@ -786,6 +786,12 @@ function stopCaptureWorkers(): void {
   screenshotWorker = null;
 }
 
+/** The idle reading for the heartbeat; no ActivityWorker while the update gate stops capture. */
+function readIdleNow(): IdleReading {
+  return activityWorker?.readIdle()
+    ?? { seconds: powerMonitor.getSystemIdleTime(), reliable: !isWaylandSession() };
+}
+
 function startWorkers(): void {
   if (!store.isPaired()) return;
 
@@ -808,6 +814,7 @@ function startWorkers(): void {
     applyServerTimerSync,
     receiveTrackingPolicy,
     trackingPolicyRefreshFailed,
+    () => isAttended(readIdleNow()),
   );
   heartbeatWorker.start();
 
@@ -831,8 +838,6 @@ function startWorkers(): void {
   if (!widgetWindow) {
     widgetWindow = createWidgetWindow();
   }
-
-  startResyncPolling();
 
   // Drop local copies of captures deleted on the web (not a capture worker: runs even with capture off).
   if (deletedCapturesInterval) clearInterval(deletedCapturesInterval);
@@ -925,7 +930,6 @@ function stopWorkers(): void {
   stopCaptureWorkers();
   heartbeatWorker?.stop();
   syncWorker?.stop();
-  stopResyncPolling();
   if (deletedCapturesInterval) {
     clearInterval(deletedCapturesInterval);
     deletedCapturesInterval = null;
@@ -1033,7 +1037,8 @@ async function refreshWorkedTodayServerBase(): Promise<void> {
 /** Fetch every active Timer from the server and reconcile local state. */
 async function syncTimerFromServer(): Promise<void> {
   if (!store.isPaired()) return;
-  // Blocked (#398): every read is refused. The heartbeat checks once a minute and clears the state.
+  // Blocked (#398): every read is refused. The heartbeat checks once a minute
+  // while someone is at the computer and clears the state.
   if (updateGate.state) return;
   try {
     const requestedAtMono = performance.now();
@@ -1057,19 +1062,6 @@ async function sweepDeletedCaptures(): Promise<void> {
     if (removed > 0) console.log(`[Main] removed ${removed} capture(s) deleted on the web`);
   } catch (err: any) {
     console.warn(`[Main] Deleted-captures sweep failed: ${err?.message}`);
-  }
-}
-
-function startResyncPolling(): void {
-  stopResyncPolling();
-  resyncInterval = setInterval(() => syncTimerFromServer(), 6 * 60_000);
-  console.log("[Main] Timer resync polling started (6m; commands still sync immediately)");
-}
-
-function stopResyncPolling(): void {
-  if (resyncInterval) {
-    clearInterval(resyncInterval);
-    resyncInterval = null;
   }
 }
 

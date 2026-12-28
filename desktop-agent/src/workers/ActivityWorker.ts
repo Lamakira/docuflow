@@ -36,11 +36,11 @@ import { AgentStore } from "../lib/AgentStore";
 import { getLinuxIdleSeconds } from "../lib/LinuxIdleTime";
 import { isWaylandSession } from "../lib/platform";
 import { idleTimeoutReached } from "../lib/idleFlow";
+import { IDLE_THRESHOLD_SECONDS, type IdleReading } from "../lib/presence";
 
 // ─── Timing constants ───
 const IDLE_CHECK_INTERVAL_MS = 5_000;
 const ACTIVE_WINDOW_INTERVAL_MS = 10_000;
-const IDLE_THRESHOLD_SECONDS = 180;    // analytics: idle_start / idle_end events
 const IDLE_UX_THRESHOLD_SECONDS = 600; // 10 min → Idle timeout (Timer pauses, prompt optional)
 
 const ACTIVITY_WINDOW_SECONDS = 60;   // sliding window for per-screenshot metrics
@@ -458,7 +458,7 @@ export class ActivityWorker {
   }
 
   /** One read of the idle source: seconds and whether it can be trusted. */
-  public readIdle(): { seconds: number; reliable: boolean } {
+  public readIdle(): IdleReading {
     if (process.platform === "linux" && isWaylandSession()) {
       const linuxIdle = getLinuxIdleSeconds();
       if (linuxIdle !== null) return { seconds: linuxIdle, reliable: true };
