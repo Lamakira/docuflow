@@ -28,7 +28,7 @@ export async function getAllowedTimezones(): Promise<string[]> {
   return row?.allowedTimezones ?? DEFAULT_ALLOWED_TIMEZONES;
 }
 
-type Executor = Pick<typeof db, "insert" | "select">;
+type Executor = Pick<typeof db, "insert" | "select" | "update">;
 
 /** Pass a transaction to save the list with other settings at once (F108). */
 export async function upsertAllowedTimezones(timezones: string[], executor: Executor = db): Promise<void> {
@@ -82,24 +82,24 @@ export async function saveWorkSchedule(
   executor: Executor = db,
 ): Promise<{ from: WorkScheduleSettings; to: WorkScheduleSettings } | null> {
   requireWorkspaceContext();
-  const [row] = await executor
+  const isSettings = and(inWorkspace(orgSettings), eq(orgSettings.id, "default"));
+  // A Workspace without settings gets its row first, so there is one to lock:
+  // two first saves at once would otherwise each start from the defaults.
+  await executor
+    .insert(orgSettings)
+    .values(stampWorkspace({ id: "default", ...defaultSettings() }))
+    .onConflictDoNothing({ target: [orgSettings.workspaceId, orgSettings.id] });
+  const [from] = await executor
     .select({ workingDays: orgSettings.workingDays, reminderHour: orgSettings.reminderHour })
     .from(orgSettings)
-    .where(and(inWorkspace(orgSettings), eq(orgSettings.id, "default")))
+    .where(isSettings)
     .for("update");
-  const from = row ?? defaultSettings();
   const to = {
     workingDays: change.workingDays ? normalizeWorkingDays(change.workingDays) : from.workingDays,
     reminderHour: change.reminderHour ?? from.reminderHour,
   };
   if (to.reminderHour === from.reminderHour && sameWorkingDays(to.workingDays, from.workingDays)) return null;
-  await executor
-    .insert(orgSettings)
-    .values(stampWorkspace({ id: "default", ...to, updatedAt: new Date() }))
-    .onConflictDoUpdate({
-      target: [orgSettings.workspaceId, orgSettings.id],
-      set: { ...to, updatedAt: new Date() },
-    });
+  await executor.update(orgSettings).set({ ...to, updatedAt: new Date() }).where(isSettings);
   return { from, to };
 }
 

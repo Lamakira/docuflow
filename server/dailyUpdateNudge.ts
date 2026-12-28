@@ -15,6 +15,7 @@ import type { Job, JobTypeDeclaration, JobsPort } from "./jobs";
 import { workspaceOfCause } from "./jobs";
 import { emailEnabledForUser } from "./modules/notifications/deliveryPreference";
 import { getWorkSchedule, getWorkspaceTimeZone } from "./modules/time";
+import { dayCalendar } from "./modules/time/dayCalendar";
 import { storage } from "./storage";
 import { activeMemberUserIds, forEachWorkspace, requireWorkspaceContext } from "./workspaceContext";
 
@@ -53,10 +54,7 @@ export function workdayAt(at: Date, timeZone: string): { workday: string; hour: 
 }
 
 export function startOfWorkday(workday: string, timeZone: string): Date {
-  const [year, month, day] = workday.split("-").map(Number);
-  const noonUtc = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
-  const { hour } = tzDayKeyAndHour(noonUtc, timeZone);
-  return new Date(noonUtc.getTime() - hour * 60 * 60 * 1000);
+  return dayCalendar(timeZone).startOfDay(workday);
 }
 
 function isOnWorkday(when: Date, workday: string, timeZone: string): boolean {

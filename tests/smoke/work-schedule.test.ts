@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { auditEvents } from "../../shared/schema";
+import { auditEvents, notifications, orgSettings } from "../../shared/schema";
 import { makeApp } from "../helpers/app";
 import { ownerDb, resetDb } from "../helpers/db";
 import { newAgent, registerAdmin, registerUser, setWorkspaceRole } from "../helpers/auth";
@@ -216,6 +216,57 @@ describe("Work Schedule (#439)", () => {
     // 18:30 on Friday in Honolulu is already Saturday in UTC.
     expect(await httpCheck(new Date("2026-08-22T04:30:00.000Z"))).toBe(1);
     expect(await reminders(member)).toBe(1);
+  });
+
+  it("counts a Daily Update submitted that day in a zone 12 hours ahead of UTC", async () => {
+    const { admin, member } = await setup();
+    await admin.agent.patch("/api/admin/org-settings").send({ timeZone: "Pacific/Auckland" });
+    const { crmProject } = await createCrmProject(admin.agent, { memberIds: [member.id] });
+    // 14:00 on Friday 21 August in Auckland (NZST, UTC+12).
+    const submitted = await member.agent
+      .post("/api/daily-updates")
+      .send({ crmProjectId: crmProject.id, status: "on_track", updateDate: "2026-08-21T02:00:00.000Z" });
+    expect(submitted.status).toBe(201);
+
+    // 18:00 the same day.
+    expect(await httpCheck(new Date("2026-08-21T06:00:00.000Z"))).toBe(0);
+    expect(await reminders(member)).toBe(0);
+  });
+
+  it("reminds on the day the clocks go forward after a 23:00 reminder the evening before", async () => {
+    const { admin, member } = await setup();
+    await setSchedule(admin, { workingDays: [6, 7], reminderHour: 23 });
+
+    // 23:30 on Saturday 13 March 2027 in Toronto (EST), the reminder dated then.
+    const saturday = new Date("2027-03-14T04:30:00.000Z");
+    expect(await httpCheck(saturday)).toBe(1);
+    await ownerDb.update(notifications).set({ createdAt: saturday }).where(eq(notifications.userId, member.id));
+
+    // 23:00 on Sunday 14 March (EDT): that day is 23 hours long.
+    expect(await httpCheck(new Date("2027-03-15T03:00:00.000Z"))).toBe(1);
+    expect(await reminders(member)).toBe(2);
+  });
+
+  it("keeps both of two first saves made at once, each recorded from what it found", async () => {
+    await setup();
+    const { db } = await import("../../server/db");
+    const { getWorkSchedule, saveWorkSchedule } = await import("../../server/modules/time");
+    await ownerDb.delete(orgSettings);
+
+    await inSeededWorkspace(async () => {
+      let second: ReturnType<typeof saveWorkSchedule> | undefined;
+      await db.transaction(async (first) => {
+        await saveWorkSchedule({ reminderHour: 17 }, first);
+        // Starts while the first is not committed, and has to wait for it.
+        second = db.transaction((tx) => saveWorkSchedule({ workingDays: [1, 2, 3, 4] }, tx));
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      });
+      expect(await second).toEqual({
+        from: { workingDays: [1, 2, 3, 4, 5], reminderHour: 17 },
+        to: { workingDays: [1, 2, 3, 4], reminderHour: 17 },
+      });
+      expect(await getWorkSchedule()).toMatchObject({ workingDays: [1, 2, 3, 4], reminderHour: 17 });
+    });
   });
 
   it("applies a change from the next check the same day, and reminds nobody twice", async () => {
