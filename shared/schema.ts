@@ -19,6 +19,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { DEFAULT_LOW_ACTIVITY_THRESHOLD_PERCENT } from "./activityEvidence";
+import { DEFAULT_REMINDER_HOUR, DEFAULT_WORKING_DAYS } from "./workSchedule";
 import { z } from "zod";
 
 /**
@@ -1889,6 +1890,13 @@ export const orgSettings = pgTable("org_settings", {
    * without a row reads `DEFAULT_WORKSPACE_TIME_ZONE`.
    */
   timeZone: varchar("time_zone", { length: 64 }).notNull().default(DEFAULT_WORKSPACE_TIME_ZONE),
+  /**
+   * The working days of the Work Schedule (#439), as ISO weekdays: 1 is Monday,
+   * 7 is Sunday. An empty list is a choice: no automatic reminder goes out.
+   */
+  workingDays: integer("working_days").array().notNull().default([...DEFAULT_WORKING_DAYS]),
+  /** The hour, in the Workspace time zone, from which the Daily Update reminder goes out (#439). */
+  reminderHour: integer("reminder_hour").notNull().default(DEFAULT_REMINDER_HOUR),
   /**
    * When the image retention period was last shortened (#68). For 7 days from
    * then, `captureRetentionPreviousMonths` stays in force, so a mistake can be

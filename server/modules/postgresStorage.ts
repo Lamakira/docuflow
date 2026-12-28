@@ -150,6 +150,7 @@ import { STALE_THRESHOLD_MS, timeEntrySpan, timePortion, type TimeSpan } from "@
 import type { TaskBatchPlan } from "@shared/taskBatch";
 import { isUploadedFile } from "@shared/documentFile";
 import { BUILT_IN_LISTS, defaultFieldOptions, type OptionRename } from "@shared/pipelineLists";
+import type { WorkScheduleSettings } from "@shared/workSchedule";
 import {
   deleteIndexArtifacts,
   listIndexArtifacts,
@@ -173,7 +174,7 @@ import {
 import { notDuplicateCapture } from "./activity/duplicates";
 import { getScreenshotPolicy, saveScreenshotPolicy, upsertScreenshotPolicy } from "./activity/policy";
 import type { ScreenshotCoverageReport } from "./activity/persistence";
-import { getAllowedTimezones, upsertAllowedTimezones, upsertWorkspaceTimeZone } from "./time/schedule";
+import { getAllowedTimezones, saveWorkSchedule, upsertAllowedTimezones, upsertWorkspaceTimeZone } from "./time/schedule";
 import { applyTimerCommand, listTimerCommands } from "./time/commands";
 import { dayCalendar, dayPortions, nextCalendarDay } from "./time/dayCalendar";
 import { countTime, overlappingEntryIds, runningIntervals, type CountedEntry, type Interval, type TimeCount } from "./time/workedTime";
@@ -4420,6 +4421,7 @@ export class DatabaseStorage implements IStorage {
 export async function saveOrgSettings(
   change: {
     timeZone?: string;
+    workSchedule?: Partial<WorkScheduleSettings>;
     screenshotPolicy?: Partial<ScreenshotPolicy>;
     allowedTimezones?: string[];
     helpCenterScreenshots?: Record<string, string | null>;
@@ -4428,6 +4430,21 @@ export async function saveOrgSettings(
 ): Promise<void> {
   await db.transaction(async (tx) => {
     if (change.timeZone !== undefined) await upsertWorkspaceTimeZone(change.timeZone, tx);
+    if (change.workSchedule) {
+      const moved = await saveWorkSchedule(change.workSchedule, tx);
+      if (moved) {
+        await tx.insert(auditEvents).values(
+          stampWorkspace({
+            actorKind: "user" as const,
+            actorId: actor?.userId ?? null,
+            action: "work_schedule.changed",
+            resourceType: "org_settings",
+            resourceId: "default",
+            payload: moved,
+          }),
+        );
+      }
+    }
     if (change.screenshotPolicy) {
       const { retention } = await saveScreenshotPolicy(change.screenshotPolicy, tx);
       // A change of retention period decides what leaves storage: it names its author (#68).

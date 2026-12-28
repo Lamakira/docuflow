@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
+import type { WorkScheduleSettings } from "@shared/workSchedule";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SkeletonSection, V2PageSkeleton } from "./V2Skeleton";
 import {
@@ -66,8 +67,10 @@ export function V2AdministrationPage() {
 
   const [policyEdits, setPolicyEdits] = useState<PolicyEdits>({});
   const [zoneDraft, setZoneDraft] = useState<string | null>(null);
+  const [scheduleDraft, setScheduleDraft] = useState<Partial<WorkScheduleSettings> | null>(null);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
-  const unsaved = Object.keys(policyEdits).length > 0 || zoneDraft !== null || nameDraft !== null;
+  const unsaved =
+    Object.keys(policyEdits).length > 0 || zoneDraft !== null || scheduleDraft !== null || nameDraft !== null;
 
   // A switch of Workspace keeps the page mounted: an edit typed for one
   // Workspace must not become a savable edit in the next.
@@ -79,6 +82,7 @@ export function V2AdministrationPage() {
     setPolicyEdits({});
     setZoneDraft(null);
     setNameDraft(null);
+    setScheduleDraft(null);
   }, [activeWorkspaceId]);
 
   useEffect(() => {
@@ -168,6 +172,8 @@ export function V2AdministrationPage() {
             onNameDraft={setNameDraft}
             zoneDraft={zoneDraft}
             onZoneDraft={setZoneDraft}
+            scheduleDraft={scheduleDraft}
+            onScheduleDraft={setScheduleDraft}
           />
         </TabsContent>
 

@@ -12,7 +12,9 @@ export {
 export type { ApplyTimerCommandInput, ApplyTimerCommandResult } from "./commands";
 export {
   getAllowedTimezones,
+  getWorkSchedule,
   getWorkspaceTimeZone,
+  saveWorkSchedule,
   upsertAllowedTimezones,
   upsertWorkspaceTimeZone,
 } from "./schedule";

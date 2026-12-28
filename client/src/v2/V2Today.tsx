@@ -54,6 +54,8 @@ type DailyUpdateTodayStatus = {
     email: string;
     remindedToday?: boolean;
   }>;
+  submitted: Array<{ id: string }>;
+  workingDay: boolean;
 };
 type RemindResult = { date: string; sent: number; missing: number };
 
@@ -287,6 +289,8 @@ export function V2TodayPage() {
     todaySecondsByUser: todayStats?.byUser ?? [],
     monthSecondsByProject: monthStats?.byProject ?? [],
     missingDailyUpdates: todayStatus ? todayStatus.missing : null,
+    workingDay: todayStatus?.workingDay,
+    submittedDailyUpdates: todayStatus?.submitted,
     trackingUserId: isRunning && user?.id ? user.id : null,
     openTimer: activeEntry ? { startTime: activeEntry.startTime } : null,
     dailyUpdateReminded,
@@ -303,6 +307,8 @@ export function V2TodayPage() {
       notify.success(remindToastMessage(result));
     },
     onError: (error: Error) => {
+      // A page left open since a working day learns here that today is not one (#439).
+      queryClient.invalidateQueries({ queryKey: [adminDailyUpdateTodayStatusPath()] });
       if (error.message && !isStandingRefusal(error)) return notify.error(error);
       setRemindRefusal(
         dailyUpdateRemindRefusal({

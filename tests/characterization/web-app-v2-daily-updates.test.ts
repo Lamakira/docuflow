@@ -277,3 +277,56 @@ describe("Team Daily Updates link from a notification (#341)", () => {
     expect(teamDailyUpdatesLinkFilters("", now)).toEqual({ memberFilter: "all", rangeDays: "7" });
   });
 });
+
+describe("Team Daily Updates on a non-working day (#439)", () => {
+  const pat = { id: "u-sub", firstName: "Pat", lastName: "Ng", email: "pat@example.com" };
+  const jules = { id: "u-miss", firstName: "Jules", lastName: "Ade", email: "jules@example.com" };
+  const ready = (overrides: Partial<TeamDailyUpdatesInput>) => {
+    const page = composeTeamDailyUpdates(emptyTeam(overrides));
+    if (page.kind !== "ready") throw new Error("expected the ready page");
+    return page;
+  };
+
+  it("names the day from the server's date in place of Missing, and keeps who submitted", () => {
+    // 2026-09-12 is a Saturday; the browser clock in this input says Friday.
+    const page = ready({ submittedToday: [pat], workingDay: false, date: "2026-09-12" });
+    expect(page.offDayLine).toBe("Saturday is not a working day.");
+    expect(page.submitted).toEqual([{ id: "u-sub", name: "Pat Ng" }]);
+    expect(page.todayChip).toBe("1 submitted");
+    expect(ready({ submittedToday: [pat, jules], workingDay: false, date: "2026-09-13" })).toMatchObject({
+      offDayLine: "Sunday is not a working day.",
+      todayChip: "2 submitted",
+    });
+  });
+
+  it("never says there is nobody to review when nobody submitted", () => {
+    const page = ready({ workingDay: false, date: "2026-09-12" });
+    expect(page.submittedEmptyCopy).toBe("No one has submitted a Daily Update today.");
+    expect(page.todayChip).toBe("0 submitted");
+  });
+
+  it("is unchanged on a working day, and before the status is read", () => {
+    for (const overrides of [{ workingDay: true, date: "2026-09-11" }, {}]) {
+      const page = ready({ submittedToday: [pat], missingToday: [jules], ...overrides });
+      expect(page.offDayLine).toBeNull();
+      expect(page.todayChip).toBe("1 of 2 submitted");
+      expect(page.missing).toEqual([{ id: "u-miss", name: "Jules Ade" }]);
+    }
+    expect(ready({}).submittedEmptyCopy).toBe("No Members to review today.");
+  });
+
+  it("draws the line instead of the Missing list, never above it", () => {
+    const offDay = teamSource.indexOf("{page.offDayLine ? (");
+    expect(offDay).toBeGreaterThan(-1);
+    const branch = teamSource.slice(offDay);
+    expect(branch.indexOf(") : (")).toBeLessThan(branch.indexOf(">Missing<"));
+    expect(teamSource.match(/>Missing</g)).toHaveLength(1);
+  });
+
+  it("draws the line as a V2EmptyLine and passes the server's day through", () => {
+    expect(teamSource).toContain("<V2EmptyLine>{page.offDayLine}</V2EmptyLine>");
+    expect(teamSource).toContain("workingDay: todayStatus?.workingDay");
+    expect(teamSource).toContain("date: todayStatus?.date");
+    expect(teamSource).toContain("{page.todayChip}");
+  });
+});

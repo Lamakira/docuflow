@@ -5,6 +5,7 @@ import { makeApp } from "../helpers/app";
 import { resetDb, ownerDb } from "../helpers/db";
 import { grantDailyUpdatesAccess, registerAdmin, registerUser } from "../helpers/auth";
 import { createCrmProject } from "../helpers/fixtures";
+import { everyDayIsAWorkingDay } from "../helpers/workspace";
 import { resetEmails, sentEmails } from "../fakes/resend";
 
 /**
@@ -24,6 +25,7 @@ import { resetEmails, sentEmails } from "../fakes/resend";
 describe("project daily updates (characterization)", () => {
   beforeEach(async () => {
     await resetDb();
+    await everyDayIsAWorkingDay();
     resetEmails();
   });
 

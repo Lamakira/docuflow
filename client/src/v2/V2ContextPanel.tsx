@@ -1,7 +1,8 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "wouter";
 import type { NotificationWithDetails } from "@shared/schema";
+import type { WorkSchedule } from "@shared/workSchedule";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import {
   ASK_CHAT_MODE,
@@ -19,7 +20,7 @@ import { motionForSurface } from "./motion";
 import { notify } from "./notify";
 import type { V2ChromeLayout, V2CommandPanel } from "./presentation";
 import { useV2Chrome } from "./V2Shell";
-import { V2CompactEmpty, V2LoadFailed } from "./V2EmptyState";
+import { V2CompactEmpty, V2EmptyLine, V2LoadFailed } from "./V2EmptyState";
 import { useHeld } from "./useHeld";
 
 const ASK_COMPOSER_MOTION = motionForSurface("ask-composer").enterExit;
@@ -196,11 +197,18 @@ function NotificationsBody({ onClose }: { onClose: () => void }) {
     queryKey: ["/api/notifications/delivery-preferences", workspaceId],
     queryFn: async () => apiRequest("GET", "/api/notifications/delivery-preferences"),
   });
+  const workSchedule = useQuery<WorkSchedule>({
+    queryKey: ["/api/work-schedule", workspaceId],
+    queryFn: async () => apiRequest("GET", "/api/work-schedule"),
+    // An Administrator may have changed it since the panel was last open.
+    refetchOnMount: "always",
+  });
   const model = composeNotifications({ notifications, now: new Date() });
   const knownIds = useRef<Set<string> | null>(null);
   const [entering, setEntering] = useState<Set<string>>(() => new Set());
   const emailByCategory = deliveryPreference?.emailByCategory ?? {};
-  const delivery = composeDeliveryPreference({ workspaceName, emailByCategory });
+  const delivery = composeDeliveryPreference({ workspaceName, emailByCategory, workSchedule: workSchedule.data });
+  const scheduleFailed = workSchedule.isError && !workSchedule.data;
 
   useEffect(() => {
     const ids = model.rows.map((row) => row.id);
@@ -296,31 +304,37 @@ function NotificationsBody({ onClose }: { onClose: () => void }) {
           <div style={{ fontWeight: 600, fontSize: 13 }}>{delivery.title}</div>
           <p className="df-subhead">{delivery.copy}</p>
           {delivery.rows.map((row) => (
-            <div key={row.id} className="df-delivery-row">
-              <span style={{ fontSize: 13, fontWeight: 500 }}>{row.label}</span>
-              <span className="df-mono" style={{ fontSize: 10, color: "var(--df-archive-slate)" }}>
-                Inbox on
-              </span>
-              <button
-                type="button"
-                className="df-delivery-toggle"
-                role="switch"
-                aria-checked={row.email.on}
-                aria-label={`Email for ${row.label}`}
-                disabled={row.email.locked}
-                data-motion={DELIVERY_MOTION}
-                onClick={() => {
-                  saveDelivery.mutate(
-                    toggleDeliveryPreference(emailByCategory, {
-                      category: row.id,
-                      email: !row.email.on,
-                    }),
-                  );
-                }}
-              >
-                Email {row.email.on ? "on" : "off"}
-              </button>
-            </div>
+            <Fragment key={row.id}>
+              <div className="df-delivery-row">
+                <span style={{ fontSize: 13, fontWeight: 500 }}>{row.label}</span>
+                <span className="df-mono" style={{ fontSize: 10, color: "var(--df-archive-slate)" }}>
+                  Inbox on
+                </span>
+                <button
+                  type="button"
+                  className="df-delivery-toggle"
+                  role="switch"
+                  aria-checked={row.email.on}
+                  aria-label={`Email for ${row.label}`}
+                  disabled={row.email.locked}
+                  data-motion={DELIVERY_MOTION}
+                  onClick={() => {
+                    saveDelivery.mutate(
+                      toggleDeliveryPreference(emailByCategory, {
+                        category: row.id,
+                        email: !row.email.on,
+                      }),
+                    );
+                  }}
+                >
+                  Email {row.email.on ? "on" : "off"}
+                </button>
+              </div>
+              {row.note ? <p className="df-note df-flush">{row.note}</p> : null}
+              {row.id === "reminders" && scheduleFailed ? (
+                <V2EmptyLine>The reminder schedule could not be loaded.</V2EmptyLine>
+              ) : null}
+            </Fragment>
           ))}
         </section>
       </div>

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "wouter";
-import { ArrowRight, Check, Clock, Users } from "lucide-react";
+import { ArrowRight, BellRing, Check, Clock, Users } from "lucide-react";
 import { useMutation } from "@tanstack/react-query";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,15 @@ import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@
 import { Input } from "@/components/ui/input";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import {
+  REMINDER_HOURS,
+  WEEKDAYS,
+  normalizeWorkingDays,
+  type WorkSchedule,
+  type WorkScheduleSettings,
+} from "@shared/workSchedule";
+import {
   WORKSPACE_NAME_MAX,
+  composeWorkSchedule,
   composeWorkspaceCard,
   composeWorkspaceTimeZone,
   workspaceNameIssue,
@@ -16,16 +24,20 @@ import {
   workspaceSettingsPath,
   workspaceTimeZoneChoices,
 } from "./administration";
+import { adminDailyUpdateTodayStatusPath } from "./dailyUpdate";
 import { errorMessage, notify } from "./notify";
 import { SkeletonBand } from "./V2Skeleton";
 import { V2FormDialog } from "./V2FormDialog";
+import { V2FilterSelect } from "./V2Select";
 import { V2LoadFailed } from "./V2EmptyState";
 import {
   AdministrationRefused,
+  CheckRow,
   useAdministrationRead,
   useAdministrationWrites,
   type AdministrationContext,
 } from "./V2AdministrationParts";
+import { reminderHourLabel } from "./workSchedule";
 import type { WorkspaceMemberRow } from "./workspace";
 
 type WorkspaceMembershipsResponse = { memberships: WorkspaceMemberRow[] };
@@ -33,14 +45,26 @@ type WorkspaceMembershipsResponse = { memberships: WorkspaceMemberRow[] };
 type WorkspaceSettingsResponse = {
   /** The Workspace time zone Workday Daily Update reminders count in (#341). */
   timeZone?: string | null;
+  /** The days and the hour of the Daily Update reminder (#439). */
+  workSchedule?: WorkSchedule;
 };
+
+/** What the zone, the days or the hour decide: whether today is a working day, and what Members read. */
+function refreshSchedule() {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: [workspaceSettingsPath()] }),
+    queryClient.invalidateQueries({ queryKey: ["/api/work-schedule"] }),
+    queryClient.invalidateQueries({ queryKey: [adminDailyUpdateTodayStatusPath()] }),
+  ]);
+}
 
 /** The chrome reads the Workspace's name from here; a rename refreshes it. */
 const CHROME_MEMBERSHIPS_KEY = ["/api/memberships"];
 
 /**
  * The Workspace tab (F110): its name (the Owner renames it through a dialog),
- * its Owner, how many Members it holds, and the time zone its reminders count in.
+ * its Owner, how many Members it holds, the time zone its reminders count in
+ * and when the Daily Update reminder goes out.
  */
 export function V2AdministrationWorkspace({
   context,
@@ -48,12 +72,16 @@ export function V2AdministrationWorkspace({
   onNameDraft,
   zoneDraft,
   onZoneDraft,
+  scheduleDraft,
+  onScheduleDraft,
 }: {
   context: AdministrationContext;
   nameDraft: string | null;
   onNameDraft: (draft: string | null) => void;
   zoneDraft: string | null;
   onZoneDraft: (draft: string | null) => void;
+  scheduleDraft: Partial<WorkScheduleSettings> | null;
+  onScheduleDraft: (draft: Partial<WorkScheduleSettings> | null) => void;
 }) {
   const members = useAdministrationRead<WorkspaceMembershipsResponse>("/api/workspace/memberships", "Members", "members", {
     refusable: false,
@@ -181,23 +209,36 @@ export function V2AdministrationWorkspace({
         ) : (
           <V2LoadFailed title="The Owner and Members could not be loaded" onRetry={members.retry} testId="v2-administration-workspace-failed" />
         )}
-        <WorkspaceTimeZoneFact context={context} zoneDraft={zoneDraft} onZoneDraft={onZoneDraft} />
+        <WorkspaceTimeFacts
+          context={context}
+          zoneDraft={zoneDraft}
+          onZoneDraft={onZoneDraft}
+          scheduleDraft={scheduleDraft}
+          onScheduleDraft={onScheduleDraft}
+        />
       </section>
     </>
   );
 }
 
-/** The time zone as a line of the Workspace summary, changed in a dialog like the name. */
-function WorkspaceTimeZoneFact({
+/**
+ * The time zone and the reminder schedule as lines of the Workspace summary,
+ * each changed in a dialog like the name. One read feeds both.
+ */
+function WorkspaceTimeFacts({
   context,
   zoneDraft,
   onZoneDraft,
+  scheduleDraft,
+  onScheduleDraft,
 }: {
   context: AdministrationContext;
   zoneDraft: string | null;
   onZoneDraft: (draft: string | null) => void;
+  scheduleDraft: Partial<WorkScheduleSettings> | null;
+  onScheduleDraft: (draft: Partial<WorkScheduleSettings> | null) => void;
 }) {
-  const settings = useAdministrationRead<WorkspaceSettingsResponse>(workspaceSettingsPath(), "The Workspace time zone", "settings");
+  const settings = useAdministrationRead<WorkspaceSettingsResponse>(workspaceSettingsPath(), "The time zone and reminders", "settings");
   const writes = useAdministrationWrites(context);
   const [open, setOpen] = useState(false);
   const saved = settings.data ? (settings.data.timeZone ?? "") : null;
@@ -216,7 +257,7 @@ function WorkspaceTimeZoneFact({
       writes.clear();
       setOpen(false);
       notify.success("Workspace time zone saved");
-      await queryClient.invalidateQueries({ queryKey: [workspaceSettingsPath()] });
+      await refreshSchedule();
     },
     onError: (error: Error) => writes.refuse(error.message),
   });
@@ -232,12 +273,12 @@ function WorkspaceTimeZoneFact({
   if (settings.state === "loading") {
     return (
       <div className="df-admin-facts" aria-hidden="true">
-        <SkeletonBand tiles={1} />
+        <SkeletonBand tiles={2} />
       </div>
     );
   }
   if (settings.state === "failed") {
-    return <V2LoadFailed title="The time zone could not be loaded" onRetry={settings.retry} testId="v2-administration-workspace-timezone-failed" />;
+    return <V2LoadFailed title="The time zone and reminders could not be loaded" onRetry={settings.retry} testId="v2-administration-workspace-timezone-failed" />;
   }
   if (settings.state === "refused") return <AdministrationRefused context={context} />;
 
@@ -261,6 +302,12 @@ function WorkspaceTimeZoneFact({
           </Button>
         ) : null}
       </div>
+      <WorkScheduleFact
+        context={context}
+        saved={settings.data?.workSchedule ?? null}
+        draft={scheduleDraft}
+        onDraft={onScheduleDraft}
+      />
       <V2FormDialog
         open={open}
         onOpenChange={onOpenChange}
@@ -285,6 +332,122 @@ function WorkspaceTimeZoneFact({
             onChoose={(next) => onZoneDraft(next === saved ? null : next)}
           />
         </div>
+      </V2FormDialog>
+    </div>
+  );
+}
+
+/** When the Daily Update reminder goes out (#439). */
+function WorkScheduleFact({
+  context,
+  saved,
+  draft,
+  onDraft,
+}: {
+  context: AdministrationContext;
+  saved: WorkSchedule | null;
+  draft: Partial<WorkScheduleSettings> | null;
+  onDraft: (draft: Partial<WorkScheduleSettings> | null) => void;
+}) {
+  const writes = useAdministrationWrites(context);
+  const [open, setOpen] = useState(false);
+  const editable = context.condition !== "Read-only";
+  const schedule = composeWorkSchedule({ saved, draft, editable });
+
+  const save = useMutation({
+    mutationFn: (workSchedule: Partial<WorkScheduleSettings>) =>
+      apiRequest("PATCH", workspaceSettingsPath(), { workSchedule }),
+    onSuccess: async (_data, workSchedule) => {
+      queryClient.setQueryData<WorkspaceSettingsResponse | null>([workspaceSettingsPath()], (old) =>
+        old?.workSchedule ? { ...old, workSchedule: { ...old.workSchedule, ...workSchedule } } : old,
+      );
+      onDraft(null);
+      writes.clear();
+      setOpen(false);
+      notify.success("Daily Update reminders saved");
+      await refreshSchedule();
+    },
+    onError: (error: Error) => writes.refuse(error.message),
+  });
+
+  function onOpenChange(next: boolean) {
+    setOpen(next);
+    if (!next) {
+      onDraft(null);
+      writes.clear();
+    }
+  }
+
+  /** A draft that matches what is saved is no draft. */
+  function choose(change: Partial<WorkScheduleSettings>) {
+    onDraft(composeWorkSchedule({ saved, draft: { ...draft, ...change }, editable }).change);
+  }
+
+  return (
+    <div className="df-admin-fact" data-testid="v2-administration-workspace-schedule">
+      <BellRing size={16} strokeWidth={1.5} className="df-admin-fact-icon" aria-hidden="true" />
+      <div className="df-admin-fact-text">
+        <span className="df-admin-fact-label">Daily Update reminders</span>
+        <span className="df-admin-fact-value">{schedule.days}</span>
+      </div>
+      {editable && saved ? (
+        <Button
+          variant="outline"
+          type="button"
+          className="df-btn df-admin-fact-action"
+          onClick={() => setOpen(true)}
+          data-testid="v2-administration-workspace-schedule-change"
+        >
+          Change
+        </Button>
+      ) : null}
+      <V2FormDialog
+        open={open}
+        onOpenChange={onOpenChange}
+        title="Change Daily Update reminders"
+        description={`Days and time are read in the ${saved?.timeZone || "Workspace"} time zone.`}
+        submitLabel={save.isPending ? "Saving…" : "Save reminders"}
+        pending={save.isPending}
+        canSubmit={schedule.canSave}
+        onSubmit={() => {
+          if (!schedule.change || !writes.guard()) return;
+          save.mutate(schedule.change);
+        }}
+        refusal={writes.refusal}
+        testId="v2-administration-workspace-schedule-dialog"
+      >
+        <fieldset className="df-work-days" disabled={!editable}>
+          <legend>Working days</legend>
+          <div className="df-work-days-list">
+            {WEEKDAYS.map(({ day, name }) => (
+              <CheckRow
+                key={day}
+                id={`df-work-day-${day}`}
+                label={name}
+                checked={schedule.chosen.workingDays.includes(day)}
+                disabled={!editable}
+                onChange={(checked) => {
+                  const others = schedule.chosen.workingDays.filter((other) => other !== day);
+                  choose({ workingDays: normalizeWorkingDays(checked ? [...others, day] : others) });
+                }}
+              />
+            ))}
+          </div>
+        </fieldset>
+        <div className="df-daily-field">
+          <span>Reminder time</span>
+          <V2FilterSelect
+            label=""
+            ariaLabel="Reminder time"
+            value={String(schedule.chosen.reminderHour)}
+            disabled={!editable}
+            options={REMINDER_HOURS.map((hour) => ({ value: String(hour), label: reminderHourLabel(hour) }))}
+            onChange={(value) => choose({ reminderHour: Number(value) })}
+          />
+        </div>
+        <p className="df-note df-flush" aria-live="polite">
+          {schedule.sentence}
+        </p>
       </V2FormDialog>
     </div>
   );

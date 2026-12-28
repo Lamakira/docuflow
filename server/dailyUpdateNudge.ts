@@ -1,18 +1,21 @@
 /**
- * Daily Update nudge (#84). After 6pm in the Workspace time zone (#341), a
- * member who has not submitted today's Daily Update is nudged in-app and by
- * email. The Workday is the calendar day in that zone, so two Workspaces can be
- * on different Workdays at the same instant. The occurrence key is the Workday,
- * so a retry the same day does not double-nudge. The HTTP interval and the
- * Worker Job both call this, always inside a Workspace context.
+ * Daily Update nudge (#84). On a working day, from the reminder hour of the Work
+ * Schedule (#439), read in the Workspace time zone (#341), a member who has not
+ * submitted today's Daily Update is nudged in-app and by email. The Workday is
+ * the calendar day in that zone, so two Workspaces can be on different Workdays
+ * at the same instant. The occurrence key is the Workday, so a retry the same
+ * day does not double-nudge. The HTTP interval and the Worker Job both call
+ * this, always inside a Workspace context.
  */
 
+import { isWorkingDay, weekdayName } from "@shared/workSchedule";
 import { config } from "./config";
 import { sendDailyUpdateReminderEmail } from "./email";
 import type { Job, JobTypeDeclaration, JobsPort } from "./jobs";
 import { workspaceOfCause } from "./jobs";
 import { emailEnabledForUser } from "./modules/notifications/deliveryPreference";
-import { getWorkspaceTimeZone } from "./modules/time";
+import { getWorkSchedule, getWorkspaceTimeZone } from "./modules/time";
+import { dayCalendar } from "./modules/time/dayCalendar";
 import { storage } from "./storage";
 import { activeMemberUserIds, forEachWorkspace, requireWorkspaceContext } from "./workspaceContext";
 
@@ -24,8 +27,6 @@ export const DAILY_UPDATE_NUDGE_JOB_TYPE: JobTypeDeclaration = {
   timeoutMs: 30_000,
   concurrencyClass: "external-delivery",
 };
-
-export const DAILY_UPDATE_NUDGE_HOUR = 18;
 
 export function dailyUpdateNudgeOccurrenceKey(userId: string, workday: string): string {
   return `daily-update-nudge:${userId}:${workday}`;
@@ -53,10 +54,7 @@ export function workdayAt(at: Date, timeZone: string): { workday: string; hour: 
 }
 
 export function startOfWorkday(workday: string, timeZone: string): Date {
-  const [year, month, day] = workday.split("-").map(Number);
-  const noonUtc = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
-  const { hour } = tzDayKeyAndHour(noonUtc, timeZone);
-  return new Date(noonUtc.getTime() - hour * 60 * 60 * 1000);
+  return dayCalendar(timeZone).startOfDay(workday);
 }
 
 function isOnWorkday(when: Date, workday: string, timeZone: string): boolean {
@@ -73,13 +71,24 @@ export type DailyUpdateRollCallMember = {
 
 export type MissingDailyUpdateMember = DailyUpdateRollCallMember & { remindedToday: boolean };
 
+/** Asking to remind on a day the Work Schedule leaves out (#439). */
+export class NotAWorkingDayError extends Error {
+  constructor(workday: string) {
+    super(`${weekdayName(workday)} is not a working day, so no reminder was sent.`);
+    this.name = "NotAWorkingDayError";
+  }
+}
+
+/** On a non-working day nobody is missing (#439); who submitted is still listed. */
 export async function todayDailyUpdateStatus(at: Date): Promise<{
   date: string;
+  workingDay: boolean;
   submitted: DailyUpdateRollCallMember[];
   missing: MissingDailyUpdateMember[];
 }> {
-  const timeZone = await getWorkspaceTimeZone();
+  const { timeZone, workingDays } = await getWorkSchedule();
   const { workday } = workdayAt(at, timeZone);
+  const workingDay = isWorkingDay(workingDays, workday);
   const inWorkspace = await activeMemberUserIds();
   const since = new Date(at.getTime() - 36 * 60 * 60 * 1000);
   const recent = await storage.getProjectDailyUpdatesForAdmin({ startDate: since });
@@ -100,7 +109,7 @@ export async function todayDailyUpdateStatus(at: Date): Promise<{
   });
   const remindSince = startOfWorkday(workday, timeZone);
   const missing: MissingDailyUpdateMember[] = [];
-  for (const u of members.filter((m) => !submittedIds.has(m.id))) {
+  for (const u of workingDay ? members.filter((m) => !submittedIds.has(m.id)) : []) {
     missing.push({
       ...toDto(u),
       remindedToday: await storage.hasRecentNotification(u.id, "daily_update_reminder", remindSince),
@@ -108,6 +117,7 @@ export async function todayDailyUpdateStatus(at: Date): Promise<{
   }
   return {
     date: workday,
+    workingDay,
     submitted: members.filter((u) => submittedIds.has(u.id)).map(toDto),
     missing,
   };
@@ -119,6 +129,7 @@ export async function remindMissingDailyUpdates(at: Date): Promise<{
   missing: number;
 }> {
   const rollCall = await todayDailyUpdateStatus(at);
+  if (!rollCall.workingDay) throw new NotAWorkingDayError(rollCall.date);
   let sent = 0;
   for (const member of rollCall.missing) {
     if (await nudgeMemberForWorkday(member.id, rollCall.date)) sent += 1;
@@ -126,10 +137,19 @@ export async function remindMissingDailyUpdates(at: Date): Promise<{
   return { date: rollCall.date, sent, missing: rollCall.missing.length };
 }
 
-export async function membersMissingDailyUpdate(at: Date): Promise<{ id: string }[]> {
-  const timeZone = await getWorkspaceTimeZone();
+/**
+ * The Workday whose automatic reminder is due at this instant, or null: the day
+ * is not a working day, or its reminder hour has not come. Both paths that send
+ * on their own ask here, at every check, so a change applies from the next one.
+ */
+async function workdayDueForReminder(at: Date): Promise<string | null> {
+  const { timeZone, workingDays, reminderHour } = await getWorkSchedule();
   const { workday, hour } = workdayAt(at, timeZone);
-  if (hour < DAILY_UPDATE_NUDGE_HOUR) return [];
+  return isWorkingDay(workingDays, workday) && hour >= reminderHour ? workday : null;
+}
+
+async function membersMissingDailyUpdate(workday: string): Promise<{ id: string }[]> {
+  const timeZone = await getWorkspaceTimeZone();
 
   const recent = await storage.getProjectDailyUpdatesForAdmin({
     startDate: startOfWorkday(workday, timeZone),
@@ -178,21 +198,22 @@ export async function nudgeMemberForWorkday(userId: string, workday: string): Pr
 }
 
 /**
- * Nudge every Workspace whose own 6pm has passed. `done` holds the
+ * Nudge every Workspace whose own reminder is due. `done` holds the
  * `${workspaceId}:${workday}` pairs an earlier tick already handled, so the
- * HTTP interval skips them per Workspace rather than per instant.
+ * HTTP interval skips them per Workspace rather than per instant. A Workday
+ * whose reminder is not due is not marked: the schedule may still change today.
  */
 export async function nudgeMembersMissingDailyUpdate(
   at: Date,
   done: Set<string> = new Set(),
 ): Promise<number> {
   const counts = await forEachWorkspace(async () => {
-    const { workday, hour } = workdayAt(at, await getWorkspaceTimeZone());
-    if (hour < DAILY_UPDATE_NUDGE_HOUR) return 0;
+    const workday = await workdayDueForReminder(at);
+    if (!workday) return 0;
     const key = `${requireWorkspaceContext().workspaceId}:${workday}`;
     if (done.has(key)) return 0;
 
-    const members = await membersMissingDailyUpdate(at);
+    const members = await membersMissingDailyUpdate(workday);
     let sent = 0;
     for (const member of members) {
       try {
@@ -208,8 +229,9 @@ export async function nudgeMembersMissingDailyUpdate(
 }
 
 export async function enqueueDailyUpdateNudgeJobs(jobs: JobsPort, at: Date): Promise<number> {
-  const members = await membersMissingDailyUpdate(at);
-  const { workday } = workdayAt(at, await getWorkspaceTimeZone());
+  const workday = await workdayDueForReminder(at);
+  if (!workday) return 0;
+  const members = await membersMissingDailyUpdate(workday);
   let created = 0;
   for (const member of members) {
     const enqueued = await jobs.enqueue({
@@ -223,7 +245,12 @@ export async function enqueueDailyUpdateNudgeJobs(jobs: JobsPort, at: Date): Pro
   return created;
 }
 
-export async function handleDailyUpdateNudgeJob(job: Job): Promise<void> {
+/**
+ * A Job can wait: a stopped Worker, a retry. It sends nothing once its Workday
+ * is over or no longer a working day (#439). A later reminder hour does not hold
+ * it back: the occurrence key would keep a second Job from being queued.
+ */
+export async function handleDailyUpdateNudgeJob(job: Job, at: Date = new Date()): Promise<void> {
   const payload = job.payload as { userId?: unknown; workday?: unknown };
   const userId = payload.userId;
   const workday = payload.workday;
@@ -233,5 +260,7 @@ export async function handleDailyUpdateNudgeJob(job: Job): Promise<void> {
   if (typeof workday !== "string" || workday.length === 0) {
     throw new Error(`Job "${job.id}" is missing a workday.`);
   }
+  const { timeZone, workingDays } = await getWorkSchedule();
+  if (!isOnWorkday(at, workday, timeZone) || !isWorkingDay(workingDays, workday)) return;
   await nudgeMemberForWorkday(userId, workday);
 }

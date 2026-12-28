@@ -16,6 +16,16 @@ export function inSeededWorkspace<T>(fn: () => T): T {
   return runWithWorkspaceContext({ workspaceId: SEEDED_WORKSPACE_ID }, fn);
 }
 
+/**
+ * Makes every day a working day in the seeded Workspace (#439), for a suite that
+ * asks today's roll call or Remind on the real clock: with the default Work
+ * Schedule it would fail every Saturday and Sunday.
+ */
+export async function everyDayIsAWorkingDay(): Promise<void> {
+  const { saveWorkSchedule } = await import("../../server/modules/time");
+  await inSeededWorkspace(() => saveWorkSchedule({ workingDays: [1, 2, 3, 4, 5, 6, 7] }));
+}
+
 /** Fixtures below write as the database owner: they span Workspaces, outside any context (#323). */
 
 /**

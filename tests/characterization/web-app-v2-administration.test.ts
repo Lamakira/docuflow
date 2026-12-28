@@ -11,6 +11,8 @@ import {
   type CrmModuleWithFields,
   type ScreenshotPolicy,
 } from "@shared/schema";
+import { errorMessage } from "../../client/src/v2/notify";
+import { reminderHourLabel, reminderScheduleSentence, workingDaysLabel } from "../../client/src/v2/workSchedule";
 import {
   FALLBACK_OPEN_STAGES,
   composeOpportunityStages,
@@ -51,6 +53,7 @@ import {
   composeServiceAccounts,
   composeTrackingPolicyEditor,
   composeWebhookEndpoints,
+  composeWorkSchedule,
   composeWorkspaceTimeZone,
   formatMoney,
   normalizeScreenshotPolicy,
@@ -1033,7 +1036,7 @@ describe("Low-activity threshold and Workspace time zone (#341)", () => {
   it("composes the Workspace time zone card", () => {
     const saved = composeWorkspaceTimeZone({ saved: "Europe/Paris", draft: "Europe/Paris", editable: true });
     expect(saved).toMatchObject({ current: "Europe/Paris", dirty: false, canSave: false, issue: null });
-    expect(saved.copy).toBe("Workday Daily Update reminders go out at 18:00 in this time zone.");
+    expect(saved.copy).toBe("Daily Update working days and the reminder time are read in this time zone.");
 
     const changed = composeWorkspaceTimeZone({ saved: "Europe/Paris", draft: "Asia/Tokyo", editable: true });
     expect(changed).toMatchObject({ dirty: true, canSave: true });
@@ -1051,7 +1054,7 @@ describe("Low-activity threshold and Workspace time zone (#341)", () => {
     expect(workspaceTimeZoneChoices("Etc/Unknown-Saved")[0]).toBe("Etc/Unknown-Saved");
     expect(workspaceTimeZoneChoices("Europe/Paris").filter((zone) => zone === "Europe/Paris")).toHaveLength(1);
     // The combobox is the only control: no free-text field, no button beside it.
-    const card = workspaceSource.slice(workspaceSource.indexOf("function WorkspaceTimeZoneFact("));
+    const card = workspaceSource.slice(workspaceSource.indexOf("function WorkspaceTimeFacts("));
     expect(card).toContain("<TimeZoneList");
     expect(card).toContain('<span id="df-workspace-zone-label">Time zone</span>');
     // The list sits in the dialog itself, not in a popover over it: a popover
@@ -1726,5 +1729,173 @@ describe("Capture image retention (#68)", () => {
   it("asks through the shared confirmation", () => {
     expect(policySource).toContain("<DestructiveConfirm");
     expect(policySource).toContain("captureRetentionConfirm(");
+  });
+});
+
+describe("Work Schedule in words (#439)", () => {
+  it("writes the reminder hour on the clock", () => {
+    expect(reminderHourLabel(12)).toBe("12:00");
+    expect(reminderHourLabel(18)).toBe("18:00");
+    expect(reminderHourLabel(23)).toBe("23:00");
+  });
+
+  it("names the working days", () => {
+    expect(workingDaysLabel([1, 2, 3, 4, 5, 6, 7])).toBe("every day");
+    expect(workingDaysLabel([1, 2, 3, 4, 5])).toBe("Monday to Friday");
+    expect(workingDaysLabel([3, 2, 4])).toBe("Tuesday to Thursday");
+    expect(workingDaysLabel([6, 7])).toBe("Saturday and Sunday");
+    expect(workingDaysLabel([1, 3, 5])).toBe("Monday, Wednesday, and Friday");
+    expect(workingDaysLabel([1, 2, 3, 5])).toBe("Monday, Tuesday, Wednesday, and Friday");
+    // The week is read Monday to Sunday: it does not wrap from Sunday back to Monday.
+    expect(workingDaysLabel([6, 7, 1])).toBe("Monday, Saturday, and Sunday");
+    expect(workingDaysLabel([1])).toBe("Monday");
+    expect(workingDaysLabel([])).toBe("no day");
+  });
+
+  it("says from, never at: the server checks every 30 minutes", () => {
+    expect(reminderScheduleSentence({ workingDays: [1, 2, 3, 4, 5], reminderHour: 18 })).toBe(
+      "Daily Update reminders go out from 18:00, Monday to Friday.",
+    );
+    expect(reminderScheduleSentence({ workingDays: [], reminderHour: 18 })).toBe("No Daily Update reminder is sent.");
+    expect(
+      reminderScheduleSentence({ workingDays: [1, 2, 3, 4, 5], reminderHour: 18, timeZone: "Africa/Porto-Novo" }),
+    ).toBe("Daily Update reminders go out from 18:00, Monday to Friday, in the Africa/Porto-Novo time zone.");
+  });
+});
+
+describe("the Daily Update reminder on the Workspace tab (#439)", () => {
+  const saved = { workingDays: [1, 2, 3, 4, 5], reminderHour: 18 };
+
+  it("states what is saved and has nothing to save until something differs", () => {
+    expect(composeWorkSchedule({ saved, draft: null, editable: true })).toMatchObject({
+      days: "Monday to Friday, from 18:00",
+      sentence: "Daily Update reminders go out from 18:00, Monday to Friday.",
+      change: null,
+      canSave: false,
+    });
+    expect(composeWorkSchedule({ saved, draft: { ...saved }, editable: true }).change).toBeNull();
+  });
+
+  it("previews the draft while the fact keeps the saved value", () => {
+    const draft = { workingDays: [1, 2, 3, 4], reminderHour: 17 };
+    expect(composeWorkSchedule({ saved, draft, editable: true })).toMatchObject({
+      days: "Monday to Friday, from 18:00",
+      sentence: "Daily Update reminders go out from 17:00, Monday to Thursday.",
+      change: draft,
+      canSave: true,
+    });
+    expect(composeWorkSchedule({ saved, draft, editable: false }).canSave).toBe(false);
+  });
+
+  it("takes no day at all as a choice, and says no reminder is sent", () => {
+    const none = { workingDays: [], reminderHour: 18 };
+    expect(composeWorkSchedule({ saved, draft: none, editable: true })).toMatchObject({
+      sentence: "No Daily Update reminder is sent.",
+      change: { workingDays: [] },
+      canSave: true,
+    });
+    expect(composeWorkSchedule({ saved: none, draft: null, editable: true }).days).toBe("No reminder is sent");
+    expect(
+      composeWorkSchedule({ saved: { workingDays: [1, 2, 3, 4, 5, 6, 7], reminderHour: 12 }, draft: null, editable: true }).days,
+    ).toBe("Every day, from 12:00");
+  });
+
+  it("previews the same sentence before and after a change, with no zone though the read carries it", () => {
+    const read = { ...saved, timeZone: "Africa/Porto-Novo" };
+    expect(composeWorkSchedule({ saved: read, draft: null, editable: true })).toMatchObject({
+      sentence: "Daily Update reminders go out from 18:00, Monday to Friday.",
+      chosen: saved,
+    });
+  });
+
+  it("saves only what was changed, so a change made meanwhile by someone else is kept", () => {
+    const hourOnly = { reminderHour: 17 };
+    expect(composeWorkSchedule({ saved, draft: hourOnly, editable: true })).toMatchObject({
+      sentence: "Daily Update reminders go out from 17:00, Monday to Friday.",
+      change: { reminderHour: 17 },
+      canSave: true,
+    });
+    // Another Administrator took Friday out while the dialog was open.
+    const meanwhile = { ...saved, workingDays: [1, 2, 3, 4] };
+    expect(composeWorkSchedule({ saved: meanwhile, draft: hourOnly, editable: true })).toMatchObject({
+      sentence: "Daily Update reminders go out from 17:00, Monday to Thursday.",
+      change: { reminderHour: 17 },
+    });
+    // A value put back to what is saved is no change.
+    expect(composeWorkSchedule({ saved, draft: { workingDays: [1, 2, 3, 4, 5], reminderHour: 17 }, editable: true }).change).toEqual({
+      reminderHour: 17,
+    });
+    expect(composeWorkSchedule({ saved, draft: { reminderHour: 18 }, editable: true }).change).toBeNull();
+  });
+
+  it("invents no schedule before one is read", () => {
+    expect(composeWorkSchedule({ saved: null, draft: null, editable: true })).toMatchObject({
+      days: "-",
+      change: null,
+      canSave: false,
+    });
+  });
+});
+
+describe("the Work Schedule is set beside the time zone (#439)", () => {
+  const fact = workspaceSource.slice(workspaceSource.indexOf("function WorkScheduleFact("), workspaceSource.indexOf("function TimeZoneList("));
+  const card = workspaceSource.slice(workspaceSource.indexOf("function WorkspaceTimeFacts("), workspaceSource.indexOf("function WorkScheduleFact("));
+
+  it("is a second fact of the same read, loading and failing with the zone", () => {
+    expect(card).toContain("<WorkScheduleFact");
+    expect(card).toContain("<SkeletonBand tiles={2} />");
+    expect(fact).not.toContain("useAdministrationRead");
+    expect(fact).toContain("Daily Update reminders");
+    expect(fact).toContain('data-testid="v2-administration-workspace-schedule"');
+    expect(fact).toContain('data-testid="v2-administration-workspace-schedule-change"');
+    expect(fact).toMatch(/editable && saved \? \(/);
+    expect(fact).toContain("{schedule.days}");
+    expect(fact).toContain("{schedule.sentence}");
+  });
+
+  it("is changed in a dialog with a box per day and a reminder time", () => {
+    expect(fact).toContain('title="Change Daily Update reminders"');
+    expect(fact).toContain('testId="v2-administration-workspace-schedule-dialog"');
+    expect(fact).toContain('submitLabel={save.isPending ? "Saving…" : "Save reminders"}');
+    expect(fact).toContain('notify.success("Daily Update reminders saved")');
+    expect(fact).toContain("<legend>Working days</legend>");
+    expect(fact).toContain("WEEKDAYS.map(");
+    expect(fact).toContain("<CheckRow");
+    expect(fact).toContain("REMINDER_HOURS.map(");
+    expect(fact).toContain('ariaLabel="Reminder time"');
+    expect(fact).toContain('aria-live="polite"');
+    expect(fact).toContain("writes.guard()");
+  });
+
+  it("saves the change alone and re-reads what follows from it", () => {
+    expect(fact).toContain("save.mutate(schedule.change)");
+    expect(fact).toContain('apiRequest("PATCH", workspaceSettingsPath(), { workSchedule })');
+    // The zone decides the day as much as the schedule does, so both saves re-read it.
+    expect(workspaceSource.match(/await refreshSchedule\(\);/g)).toHaveLength(2);
+    const refresh = workspaceSource.slice(workspaceSource.indexOf("function refreshSchedule("));
+    expect(refresh).toContain('queryKey: ["/api/work-schedule"]');
+    expect(refresh).toContain("queryKey: [adminDailyUpdateTodayStatusPath()]");
+  });
+
+  it("keeps the draft on the page, counted as unsaved and dropped with the Workspace", () => {
+    expect(shellSource).toContain("scheduleDraft !== null");
+    expect(shellSource).toContain("setScheduleDraft(null);");
+  });
+});
+
+describe("the Help Center says where reminders are set (#439)", () => {
+  it("names the days, the time, their defaults and how to stop the reminder", () => {
+    const help = v2("helpArticles.ts");
+    expect(help).toContain(
+      "The working days and the reminder time of the Daily Update reminder are changed there too. They start as Monday to Friday, from 18:00. Uncheck every day to stop the reminder.",
+    );
+  });
+});
+
+describe("the Remind refusal of a non-working day (#439)", () => {
+  it("reaches the toast in the server's words", () => {
+    expect(errorMessage(new Error("Saturday is not a working day, so no reminder was sent."))).toBe(
+      "Saturday is not a working day, so no reminder was sent.",
+    );
   });
 });

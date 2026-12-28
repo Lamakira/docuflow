@@ -19,9 +19,11 @@ import {
 } from "@shared/schema";
 import { IMAGE_NO_LONGER_KEPT, isShorterRetention } from "@shared/captureRetention";
 import { isLowActivityThreshold } from "@shared/activityEvidence";
+import { DEFAULT_REMINDER_HOUR, sameWorkingDays, type WorkScheduleSettings } from "@shared/workSchedule";
 import { chromeRefusal } from "./chrome";
 import { workspaceRoleInCopy, type WorkspaceCondition, type WorkspaceMemberRow } from "./workspace";
 import { formatFullDate } from "./dates";
+import { reminderHourLabel, reminderScheduleSentence, workingDaysLabel } from "./workSchedule";
 
 /**
  * Administration is a destination governed by the Workspace Role (#238), not a
@@ -1149,16 +1151,68 @@ export type WorkspaceTimeZoneModel = {
   canSave: boolean;
 };
 
-/** The Workspace time zone card (#341): the zone Workday Daily Update reminders count in. */
+/** The Workspace time zone card (#341): the zone the Daily Update Work Schedule is read in. */
 export function composeWorkspaceTimeZone(input: WorkspaceTimeZoneInput): WorkspaceTimeZoneModel {
   const draft = input.draft.trim();
   const dirty = draft !== (input.saved ?? "");
   const issue = draft && !isValidTimezone(draft) ? `"${draft}" is not a time zone DocuFlow knows.` : null;
   return {
     current: input.saved || "Not set",
-    copy: "Workday Daily Update reminders go out at 18:00 in this time zone.",
+    copy: "Daily Update working days and the reminder time are read in this time zone.",
     dirty,
     issue,
     canSave: input.editable && dirty && draft !== "" && issue === null,
+  };
+}
+
+/* ── Work Schedule (#439) ──────────────────────────────────────────────── */
+
+export type WorkScheduleInput = {
+  /** `null` when the Workspace settings have not been read. */
+  saved: WorkScheduleSettings | null;
+  /** Only the fields changed in the dialog; `null` when none was. */
+  draft: Partial<WorkScheduleSettings> | null;
+  editable: boolean;
+};
+
+export type WorkScheduleModel = {
+  /** The saved schedule as the card states it. */
+  days: string;
+  /** What the schedule being chosen would do. */
+  sentence: string;
+  /** What the dialog's fields show. */
+  chosen: WorkScheduleSettings;
+  /**
+   * What to save: the changed fields that differ from the saved ones, never both
+   * by habit, so a save cannot undo what someone else changed meanwhile.
+   */
+  change: Partial<WorkScheduleSettings> | null;
+  canSave: boolean;
+};
+
+export function composeWorkSchedule({ saved, draft, editable }: WorkScheduleInput): WorkScheduleModel {
+  // The two fields only: what is read also carries the zone, which the preview leaves out.
+  const chosen = {
+    workingDays: draft?.workingDays ?? saved?.workingDays ?? [],
+    reminderHour: draft?.reminderHour ?? saved?.reminderHour ?? DEFAULT_REMINDER_HOUR,
+  };
+  const moved: Partial<WorkScheduleSettings> = {};
+  if (saved && !sameWorkingDays(chosen.workingDays, saved.workingDays)) moved.workingDays = chosen.workingDays;
+  if (saved && chosen.reminderHour !== saved.reminderHour) moved.reminderHour = chosen.reminderHour;
+  const change = Object.keys(moved).length > 0 ? moved : null;
+  let days = "-";
+  if (saved) {
+    const names = workingDaysLabel(saved.workingDays);
+    days =
+      saved.workingDays.length === 0
+        ? "No reminder is sent"
+        : `${names.charAt(0).toUpperCase()}${names.slice(1)}, from ${reminderHourLabel(saved.reminderHour)}`;
+  }
+  return {
+    days,
+    sentence: reminderScheduleSentence(chosen),
+    chosen,
+    change,
+    canSave: editable && change !== null,
   };
 }

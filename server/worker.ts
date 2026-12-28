@@ -197,7 +197,7 @@ export function startWorkerLoop(options?: {
       handlers: {
         [DUE_REMINDER_JOB]: handleDueReminderJob,
         [STALE_TIMER_JOB]: handleStaleTimerJob,
-        [DAILY_UPDATE_NUDGE_JOB]: handleDailyUpdateNudgeJob,
+        [DAILY_UPDATE_NUDGE_JOB]: (job) => handleDailyUpdateNudgeJob(job),
         [DOCUMENT_EMBED_JOB]: whenPlanIncludes(() => featureIncluded("knowledge"), handleDocumentEmbedJob),
         [DOCUMENT_TRANSCRIPT_JOB]: whenPlanIncludes(
           () => featureIncluded("knowledge"),

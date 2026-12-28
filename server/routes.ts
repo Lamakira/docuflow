@@ -90,7 +90,7 @@ import {
   projectWriteFeature,
 } from "./modules/billing";
 import { registerPublicApiV1 } from "./publicApi/http";
-import { getWorkspaceTimeZone } from "./modules/time";
+import { getWorkSchedule, getWorkspaceTimeZone } from "./modules/time";
 import { MAX_SIMULTANEOUS_TIMERS, isCaptureRetention, type CaptureRetentionMonths } from "@shared/schema";
 import { readStartMode, sendStartRefusal, startModePayload } from "./timerStartHttp";
 import { namedActiveTimers } from "./activeTimers";
@@ -98,6 +98,7 @@ import { FieldListChangedError, saveOrgSettings } from "./modules/postgresStorag
 import type { ScreenshotListOptions } from "./modules/activity/evidence";
 import { isLowActivityThreshold } from "@shared/activityEvidence";
 import { isIanaTimeZone } from "@shared/timeZone";
+import { isReminderHour, isWeekday } from "@shared/workSchedule";
 import { ENTRY_ALREADY_STOPPED } from "@shared/timerRefusals";
 import { TASK_NAME_MAX, planTaskBatch } from "@shared/taskBatch";
 import mammoth from "mammoth";
@@ -153,6 +154,7 @@ import {
 import { sendProjectAssignmentEmail } from "./email";
 import { deliverPendingDueReminders } from "./dueReminders";
 import {
+  NotAWorkingDayError,
   nudgeMembersMissingDailyUpdate,
   remindMissingDailyUpdates,
   todayDailyUpdateStatus,
@@ -3355,14 +3357,24 @@ Instructions:
     next();
   };
 
-  // Org settings — screenshot policy, timezone allow-list, Workspace time zone
+  /** The Work Schedule, read-only (#439): Members see when the Daily Update reminder goes out. */
+  app.get("/api/work-schedule", isAuthenticated, async (_req, res) => {
+    try {
+      res.json(await getWorkSchedule());
+    } catch (error) {
+      console.error("Error fetching the Work Schedule:", error);
+      res.status(500).json({ message: "Failed to fetch the Work Schedule" });
+    }
+  });
+
+  // Org settings — screenshot policy, timezone allow-list, Workspace time zone, Work Schedule
   app.get("/api/admin/org-settings", isAuthenticated, requireAdministration, async (_req, res) => {
     try {
-      const [screenshotPolicy, allowedTimezones, helpCenterScreenshots, timeZone, retention] = await Promise.all([
+      const [screenshotPolicy, allowedTimezones, helpCenterScreenshots, workSchedule, retention] = await Promise.all([
         storage.getScreenshotPolicy(),
         storage.getAllowedTimezones(),
         storage.getHelpCenterScreenshots(),
-        getWorkspaceTimeZone(),
+        getWorkSchedule(),
         getRetentionSetting(),
       ]);
       // A shortened retention period waits 7 days (#68): until then the previous one is in force.
@@ -3377,7 +3389,15 @@ Instructions:
         launchAt: simultaneousTimersLaunchAt()?.toISOString() ?? null,
         includedInPlan: await featureIncluded("projectManagement"),
       };
-      res.json({ screenshotPolicy, allowedTimezones, helpCenterScreenshots, timeZone, simultaneousTimers, captureRetention });
+      res.json({
+        screenshotPolicy,
+        allowedTimezones,
+        helpCenterScreenshots,
+        timeZone: workSchedule.timeZone,
+        workSchedule,
+        simultaneousTimers,
+        captureRetention,
+      });
     } catch (error) {
       console.error("Error fetching org settings:", error);
       res.status(500).json({ message: "Failed to fetch org settings" });
@@ -3455,6 +3475,20 @@ Instructions:
     },
     { invalid_type_error: "The Tracking Policy must be a set of settings" },
   );
+  const workScheduleChange = z.object(
+    {
+      workingDays: z
+        .custom<number[]>(
+          (days) => Array.isArray(days) && days.every(isWeekday),
+          "Working days must be a list of days from 1 (Monday) to 7 (Sunday)",
+        )
+        .optional(),
+      reminderHour: z
+        .custom<number>(isReminderHour, "The reminder time must be on the hour, from 12:00 to 23:00")
+        .optional(),
+    },
+    { invalid_type_error: "The Work Schedule must be a set of settings" },
+  );
   const helpScreenshotPath = (p: string) => /^\/public-objects\/[a-zA-Z0-9_\/.-]+$/.test(p);
   const orgSettingsChange = z.object({
     timeZone: z.custom<string>(isIanaTimeZone, "Time zone must be an IANA time zone, for example Europe/Paris").optional(),
@@ -3463,6 +3497,7 @@ Instructions:
         invalid_type_error: "The time zones must be a list",
       })
       .optional(),
+    workSchedule: workScheduleChange.optional(),
     screenshotPolicy: trackingPolicyChange.optional(),
     helpCenterScreenshots: z
       .record(z.unknown(), { invalid_type_error: "helpCenterScreenshots must map slots to paths" })
@@ -3493,7 +3528,9 @@ Instructions:
     const { timeZone, allowedTimezones, helpCenterScreenshots } = parsed.data;
     const policy = parsed.data.screenshotPolicy;
     const policyChange = policy && Object.keys(policy).length > 0 ? policy : undefined;
-    if (timeZone === undefined && allowedTimezones === undefined && !policyChange && !helpCenterScreenshots) {
+    const schedule = parsed.data.workSchedule;
+    const scheduleChange = schedule && Object.keys(schedule).length > 0 ? schedule : undefined;
+    if (timeZone === undefined && allowedTimezones === undefined && !scheduleChange && !policyChange && !helpCenterScreenshots) {
       return res.status(400).json({ message: "Nothing to update" });
     }
     try {
@@ -3517,7 +3554,7 @@ Instructions:
         }
       }
       await saveOrgSettings(
-        { timeZone, screenshotPolicy: policyChange, allowedTimezones, helpCenterScreenshots },
+        { timeZone, workSchedule: scheduleChange, screenshotPolicy: policyChange, allowedTimezones, helpCenterScreenshots },
         { userId: getUserId(req)! },
       );
       res.json({ ok: true });
@@ -5092,11 +5129,12 @@ Instructions:
     }
   }, REMINDER_CHECK_INTERVAL_MS);
 
-  // ─── Daily-update 6 PM nudge ───
-  // Once a day, at 6:00 PM in each Workspace's own time zone, nudge every
-  // active member who hasn't submitted a Daily Update that Workday. The Worker
-  // Job (#84) uses the same function; this in-memory set of
-  // `${workspaceId}:${workday}` is the HTTP fast-path, per Workspace.
+  // ─── Daily Update nudge ───
+  // Once per working day, from the reminder hour of each Workspace's Work
+  // Schedule (#439), in its own time zone, nudge every active member who hasn't
+  // submitted a Daily Update that Workday. The Worker Job (#84) uses the same
+  // function; this in-memory set of `${workspaceId}:${workday}` is the HTTP
+  // fast-path, per Workspace.
   const nudgedWorkdays = new Set<string>();
   let dailyUpdateNudgeRunning = false;
 
@@ -5587,6 +5625,7 @@ Instructions:
     try {
       res.json(await remindMissingDailyUpdates(new Date()));
     } catch (error) {
+      if (error instanceof NotAWorkingDayError) return res.status(409).json({ message: error.message });
       console.error("Error reminding missing Daily Updates:", error);
       res.status(500).json({ message: "Failed to remind missing Daily Updates" });
     }

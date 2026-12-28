@@ -28,6 +28,7 @@ import {
 import { WORKSPACE_NAME_MAX, workspaceNameError } from "@shared/workspaceName";
 import { parsePlanIntent } from "@shared/planIntent";
 import { isIanaTimeZone } from "@shared/timeZone";
+import { DEFAULT_REMINDER_HOUR, DEFAULT_WORKING_DAYS } from "@shared/workSchedule";
 import { db } from "../../db";
 import { runWithWorkspaceContext, stampWorkspace } from "../../workspaceContext";
 import { startTrial } from "../billing/stateMachine";
@@ -159,6 +160,9 @@ export async function createWorkspace(
         // so the other rules keep following them until someone saves the policy.
         screenshotPolicy: { retentionMonths: NEW_WORKSPACE_RETENTION_MONTHS } as ScreenshotPolicy,
         ...(timeZone ? { timeZone } : {}),
+        // Monday to Friday from 18:00 (#439).
+        workingDays: [...DEFAULT_WORKING_DAYS],
+        reminderHour: DEFAULT_REMINDER_HOUR,
       });
 
       const roles = await tx

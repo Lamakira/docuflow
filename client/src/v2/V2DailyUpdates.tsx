@@ -24,6 +24,8 @@ import { V2PageHead } from "./V2PageHead";
 type TodayStatus = {
   submitted: TeamDailyUpdateMember[];
   missing: TeamDailyUpdateMember[];
+  workingDay: boolean;
+  date: string;
 };
 
 function daysAgo(days: number, now: Date): Date {
@@ -103,6 +105,8 @@ export function V2TeamDailyUpdatesPage() {
     kpis,
     submittedToday: todayStatus?.submitted ?? [],
     missingToday: todayStatus?.missing ?? [],
+    workingDay: todayStatus?.workingDay,
+    date: todayStatus?.date,
     updates,
     filterQuery,
     statusFilter,
@@ -148,9 +152,7 @@ export function V2TeamDailyUpdatesPage() {
       <section className="df-card" data-testid="v2-daily-updates-today">
         <div className="df-card-head">
           <h2 className="df-card-title">Today</h2>
-          <span className="df-count-chip">
-            {page.submitted.length} of {page.submitted.length + page.missing.length} submitted
-          </span>
+          <span className="df-count-chip">{page.todayChip}</span>
         </div>
         <div className="df-rollcall">
           <div>
@@ -168,19 +170,25 @@ export function V2TeamDailyUpdatesPage() {
             )}
           </div>
           <div>
-            <div className="df-mono df-meta">Missing</div>
-            {page.missing.length === 0 ? (
-              page.missingEmptyCopy ? (
-                <V2EmptyLine>{page.missingEmptyCopy}</V2EmptyLine>
-              ) : null
+            {page.offDayLine ? (
+              <V2EmptyLine>{page.offDayLine}</V2EmptyLine>
             ) : (
-              <div className="df-chip-list df-chip-follow">
-                {page.missing.map((member) => (
-                  <span key={member.id} className="df-person-chip">
-                    {member.name}
-                  </span>
-                ))}
-              </div>
+              <>
+                <div className="df-mono df-meta">Missing</div>
+                {page.missing.length === 0 ? (
+                  page.missingEmptyCopy ? (
+                    <V2EmptyLine>{page.missingEmptyCopy}</V2EmptyLine>
+                  ) : null
+                ) : (
+                  <div className="df-chip-list df-chip-follow">
+                    {page.missing.map((member) => (
+                      <span key={member.id} className="df-person-chip">
+                        {member.name}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>

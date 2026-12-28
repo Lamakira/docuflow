@@ -60,6 +60,9 @@ export type TodayInput = {
     email: string;
     remindedToday?: boolean;
   }> | null;
+  /** `false` on a day outside the Work Schedule (#439): nobody is missing then. */
+  workingDay?: boolean;
+  submittedDailyUpdates?: Array<{ id: string }>;
   trackingUserId: string | null;
   /** The reader's own active time entry (running or paused). */
   openTimer?: { startTime: Date | string } | null;
@@ -267,7 +270,7 @@ function notificationHref(notification: TodayNotification): string {
 
 function composeAttention(input: TodayInput): AttentionRow[] {
   const rows: AttentionRow[] = [];
-  const missing = input.missingDailyUpdates;
+  const missing = input.workingDay === false ? null : input.missingDailyUpdates;
   if (missing && missing.length > 0) {
     const names = missing.map(memberName);
     const title =
@@ -367,6 +370,7 @@ function composeProjects(input: TodayInput): ActiveProjectRow[] {
 function composeWorkday(input: TodayInput): TodayModel["workday"] {
   const hoursByUser = new Map(input.todaySecondsByUser.map((row) => [row.userId, row.totalDuration]));
   const missingIds = new Set((input.missingDailyUpdates ?? []).map((row) => row.id));
+  const submittedIds = new Set((input.submittedDailyUpdates ?? []).map((row) => row.id));
   const members = input.users
     .filter((user) => {
       if (user.isArchived) return false;
@@ -377,7 +381,10 @@ function composeWorkday(input: TodayInput): TodayModel["workday"] {
     .map((user) => {
       let state: WorkdayMemberRow["state"] = null;
       if (input.trackingUserId === user.id) state = "TRACKING";
-      else if (input.missingDailyUpdates) {
+      else if (input.workingDay === false) {
+        // An empty missing list does not mean everyone posted: only who did is marked.
+        if (submittedIds.has(user.id)) state = "UPDATE POSTED";
+      } else if (input.missingDailyUpdates) {
         state = missingIds.has(user.id) ? "UPDATE MISSING" : "UPDATE POSTED";
       }
       return {

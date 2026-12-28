@@ -24,6 +24,8 @@ import {
 import { notificationOrigin, workspaceRoleInCopy } from "./workspace";
 import { MONTHS } from "./dates";
 import { capitalize } from "./text";
+import type { WorkSchedule } from "@shared/workSchedule";
+import { reminderScheduleSentence } from "./workSchedule";
 
 /** The headings of the search results, one per kind, in the server's order (F125). */
 export const SEARCH_GROUP_HEADINGS: Record<WorkspaceSearchKind, string> = {
@@ -284,6 +286,8 @@ export type DeliveryPreferenceRow = {
   label: string;
   inbox: { on: true; locked: true };
   email: DeliveryChannelState;
+  /** When the Daily Update reminder goes out (#439), on the Reminders row alone. */
+  note: string | null;
 };
 
 export type DeliveryPreferenceModel = {
@@ -296,7 +300,10 @@ export type DeliveryPreferenceModel = {
 export function composeDeliveryPreference(input: {
   workspaceName: string;
   emailByCategory: Partial<Record<DeliveryCategoryId, boolean>>;
+  /** Omitted or `null` while it is not read. */
+  workSchedule?: WorkSchedule | null;
 }): DeliveryPreferenceModel {
+  const scheduleNote = input.workSchedule ? reminderScheduleSentence(input.workSchedule) : null;
   return {
     kicker: "Channels",
     title: "Delivery Preference",
@@ -308,6 +315,7 @@ export function composeDeliveryPreference(input: {
         label: category.label,
         inbox: { on: true, locked: true },
         email: { on: emailChannelEnabled(input.emailByCategory, category.id), locked },
+        note: category.id === "reminders" ? scheduleNote : null,
       };
     }),
   };
