@@ -161,13 +161,10 @@ export class ReplitStoragePort implements StoragePort {
 
   async delete(ref: StoredObjectRef): Promise<void> {
     const client = this.clientFor(ref.bucketName);
-    const result = await client.delete(ref.objectName);
-    if (!result.ok && !/not found/i.test(result.error.message)) {
-      unwrap(result, `delete(${ref.objectName})`);
-    }
-    const acl = await client.delete(`${ref.objectName}${ACL_SUFFIX}`);
-    if (!acl.ok && !/not found/i.test(acl.error.message)) {
-      unwrap(acl, `delete(${ref.objectName}${ACL_SUFFIX})`);
+    // Already gone counts as deleted, and most objects have no policy beside
+    // them. The SDK decides it: Google words a missing object "No such object: …".
+    for (const objectName of [ref.objectName, `${ref.objectName}${ACL_SUFFIX}`]) {
+      unwrap(await client.delete(objectName, { ignoreNotFound: true }), `delete(${objectName})`);
     }
   }
 
